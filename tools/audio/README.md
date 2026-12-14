@@ -1,35 +1,43 @@
-# 归于无名 · 音效工程
+# 天律 · 音效工程
 
 ## 当前游戏音效
 
-安装 Python、NumPy、SciPy，并将带 libvorbis 的 FFmpeg 加入 PATH。执行 `python tools/audio/synthesize_absolution.py`，脚本会重新生成游戏的五个 Ogg Vorbis，以及 `build/absolution/audio/` 下的单段 WAV 和组合预览 `Preview.wav`。输出为 48 kHz 单声道。原版 Apex 混音收在 [apex-original](apex-original/) 作为确定的风压素材，重做当前音效无需安装 Apex 或混响插件。
+两门天律的声音取自本地 Stable Audio 3 Medium。选用的 30 条分轨保存在 [stable-audio](stable-audio/)，可以直接离线重混。安装 Python、NumPy、SciPy，并将带 libvorbis 的 FFmpeg 加入 PATH。在仓库根目录运行 `python tools/audio/mix_tianlu.py`。
 
-| 文件 | 施法时点 | 总长 | 主音 |
-| --- | ---: | ---: | --- |
-| edict | 0.00 秒 | 1.72 秒 | 琉璃刻印擦音、双泛音和短低音 |
-| horizon | 0.70 秒 | 2.59 秒 | 暗日升起的低声部、不断抬升的气流 |
-| gaze | 2.70 秒 | 2.60 秒 | 六个逐层展开的无字圣咏声部，以及两处远钟的反射 |
-| sentence | 5.30 秒 | 2.10 秒 | 金白斩击、6.20 秒更重的内爆、6.90 秒急速卷吸、7.15 秒后的近静默 |
-| silence | 7.40 秒 | 2.16 秒 | 最重的短瞬态风压和低频崩塌，快速抽空后留下远处铃音 |
+脚本将十个 48 kHz 单声道 Ogg Vorbis 写入 `src/main/resources/assets/axiombreaker/sounds/`，再解码并按施法时点叠加，在 `build/tianlu-audio/` 生成两段 9.6 秒的试听文件。归于无名对应 `Absolution.wav`，九重琉璃对应 `NinefoldGlass.wav`。试听只包含法术本身，游戏内还会按声源距离衰减。模组只打包最终 Ogg，运行时无需模型或混音工具。
 
-圣咏以轻微失谐和缓慢音高变化叠合多条人声谐波，音色从闭口圆唇过渡到张口元音。钟铃以不完全成整数比的泛音共振发声，通过带限延迟形成稀疏的远处反射。各段按施法时序叠加，低频从 28 Hz 起逐渐衰减，柔和饱和为编码保留峰值余量。空隙由 `sentence` 内部的包络生成。
+| 文件名 | 起点 | 时长 | 归于无名 | 九重琉璃（文件名前加 `glass_`） |
+| --- | ---: | ---: | --- | --- |
+| edict | 0.00 秒 | 1.72 秒 | 铜钟落下，金属泛音向外散开 | 碎晶起音，玻璃与拨弦向上滑奏 |
+| horizon | 0.70 秒 | 2.59 秒 | 低锣和风声托起暗日 | 冰裂声反放，星盘泛音升起 |
+| gaze | 2.70 秒 | 2.60 秒 | 三对羽翼每隔 0.205 秒展开，合唱分高低声部进入 | 八次间隔逐渐缩短的转动声，棱线压成一线 |
+| sentence | 5.30 秒 | 2.10 秒 | 横斩、折翼内爆、暗核卷吸，第 7.15 秒截断混响 | 斜切、九瓣合刺，九声短促玻璃共鸣叠进碎裂声 |
+| silence | 7.40 秒 | 2.16 秒 | 雷声与低鼓落地，远钟呼应起手 | 冲击波和晶片一起迸开，留下细碎铃音 |
+
+第 106 刻只触发一次 `sentence`。第 124 刻的第二击在该文件内偏移 0.90 秒，第 148 刻的终击独立触发。修改时可在 [mix_tianlu.py](mix_tianlu.py) 的 `absolution` 和 `ninefold` 中分别调节分轨。各轨按最响的 50 毫秒设置电平，负速率表示反放。两门法术共用同一组空间反射。
+
+## 素材来源
+
+ComfyUI 使用 `stable_audio_3_medium.safetensors` 与 `t5gemma_b_b_ul2.safetensors`，采样器为 LCM，调度器为 simple，8 步，CFG 为 1。每条 FLAC 的 `prompt` 标签保留了原始工作流，包括正向提示词、种子和生成秒数。用 `ffprobe -v error -show_entries format_tags=prompt -of json tools/audio/stable-audio/choir.flac` 可查看圣咏的生成参数。
+
+入选片段均从原始输出的开头截取，左右声道各乘 0.44 后相加，重采样至 48 kHz 并以 16 位 FLAC 保存。剪掉的尾部不参与混音。旧版归于无名仍可用 [synthesize_absolution.py](synthesize_absolution.py) 复听，旧版 WAV 和 Ogg 仅输出到 `build/absolution/audio/`。
 
 ## 原版 Apex 工程
 
 以下记录用于重建 `apex-original/` 中的旧版素材。
 
-在 [Apex by DSK 1.0.0](https://github.com/dskmusic/apex-by-dsk/releases/tag/v1.0.0) 的预设浏览器中导入 [Axiom Breaker.apexbank](<Axiom Breaker.apexbank>)。搜索 `AB` 可试听和编辑 28 个音色，独立版也可使用。游戏只需要五个最终的 OGG 文件。
+在 [Apex by DSK 1.0.0](https://github.com/dskmusic/apex-by-dsk/releases/tag/v1.0.0) 的预设浏览器中导入 [Axiom Breaker.apexbank](<Axiom Breaker.apexbank>)。搜索 `AB` 可试听和编辑 28 个音色，独立版也可使用。
 
 前 27 个音色都用 Apex 的 Noise 层发声，关闭 Sub、Body、Transient 和 Metal，Hit 为零。保留 Tail，在不同轨道上调节噪声的亮度、质感和运动速度。15 条分轨在剪辑时反放。只有终击的 `24 Final verdict` 启用低鼓的瞬态、鼓身和超低频层。各轨的工厂预设名、剪辑方向和速度见预设备注。重做分轨时保留种子，使用相同的音效触发模式。
 
-## 听感与时序
+### 听感与时序
 
 - 刻印与星盘展开时，两股气流一前一后交叠。`07b Halo fragments` 的反放断续声跟着琉璃散开。
 - 生物升空时，低处的风声逐渐收紧。`12 Falling sky` 和 `13 All at once` 同时淡出，在撕裂前让出短暂的空隙。
 - `sentence` 从第一次撕裂连到第二次翻转。第一击后 900 毫秒，回卷的气流已经铺开。两次命中之间留有尾音。
 - 最后一次闭合由 `silence` 单独触发。`24 Final verdict` 取自 Apex 的 Trailer Drums，在第 7.4 秒落下一记低鼓。鼓声使用 29 Hz 高通和 2750 Hz 低通。`20 Heaven falls` 反放并降速至原速的 10.1%，产生低沉的风压。`22b Fractured afterimage` 在余声里逐渐散开。
 
-## 剪辑
+### 剪辑
 
 分轨包的 `Tracks` 目录存放 Apex VST3 导出的 48 kHz、24 位立体声 WAV。文件名去掉扩展名后，加上 `AB ` 即为预设名。按 [cues.csv](cues.csv) 的每一行执行以下操作。
 
@@ -48,10 +56,10 @@
 | sentence | 5300 | 2100 | 1871–1963 | +1.1 dB | 1900–2040 |
 | silence | 7400 | 2160 | 1920–2160 | −0.65 dB | 1690–2160 |
 
-## 混响与游戏导出
+### 混响与游戏导出
 
 1. 每个事件分别混音，按总长裁切或在末尾补静音。做第一次线性淡出，再通过 [Dragonfly Hall Reverb](https://michaelwillis.github.io/dragonfly-reverb/dragonfly-hall-manual.html) 3.2.10 处理。载入 [Sky Vault.vstpreset](<Sky Vault.vstpreset>)。预设使用 49 米空间、31 毫秒预延迟和 3.35 秒衰减。干声、早期反射与后期混响分别为 78%、18% 和 52%。混响低切 190 Hz，高切 8700 Hz。高频分频点为 5500 Hz，衰减时间为主混响的 0.5 倍。中间文件使用 32 位浮点 WAV。
 2. 左右声道等比混合为单声道。总线只用 30 Hz 二阶高通去除超低频，保留气流和碎片的高频细节。
 3. 应用表中的混响后增益。使用 FFmpeg 限幅器，幅度上限 0.67，启动 6 毫秒，释放 105 毫秒，关闭自动补偿增益并开启延迟补偿。按最后一列做线性淡出，导出 48 kHz 单声道 Ogg Vorbis，质量 8，文件名与事件同名。
 
-模组资源目录为 `src/main/resources/assets/axiombreaker/sounds/`。`Preview.wav` 仅包含法术本身，篝火、天气和生物的声音由游戏按场景播放。
+还原旧版时，请将五个 Ogg 保存在 `apex-original/`。`Preview.wav` 仅包含法术本身，篝火、天气和生物的声音由游戏按场景播放。

@@ -1,4 +1,4 @@
-"""Render Absolution's five cues using NumPy, SciPy, FFmpeg and the archived Apex mix."""
+"""Render the historical Apex-based Absolution mix. For game assets use mix_tianlu.py."""
 
 from pathlib import Path
 import subprocess
@@ -11,7 +11,6 @@ from scipy.signal import butter, sosfilt, sosfiltfilt
 RATE = 48000
 ROOT = Path(__file__).resolve().parents[2]
 APEX = Path(__file__).resolve().with_name("apex-original")
-SOUNDS = ROOT / "src/main/resources/assets/axiombreaker/sounds"
 BUILD = ROOT / "build/absolution/audio"
 CUES = {
     "edict": (0, 1.72),
@@ -219,7 +218,7 @@ def main():
         wavfile.write(wav, RATE, mix.astype(np.float32))
         subprocess.run(
             ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(wav),
-             "-c:a", "libvorbis", "-q:a", "8", str(SOUNDS / (name + ".ogg"))],
+             "-c:a", "libvorbis", "-q:a", "8", str(BUILD / (name + ".ogg"))],
             check=True,
         )
     wavfile.write(BUILD / "Preview.wav", RATE, preview.astype(np.float32))
