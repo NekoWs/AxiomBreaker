@@ -1,0 +1,29 @@
+license="All Rights Reserved"
+
+[[mixins]]
+config="axiombreaker.mixins.json"
+
+[[mods]]
+modId="axiombreaker"
+version="${version}"
+displayName="Axiom Breaker"
+description='''Unfurl the six wings of The Unwritten, close the crystalline cage of Ninefold Glass, invoke the Nameless Eye or ignite a supernova inside the Starfire Maelstrom.'''
+
+[[dependencies.axiombreaker]]
+modId="minecraft"
+type="required"
+versionRange="[26.3]"
+side="BOTH"
+
+[[dependencies.axiombreaker]]
+modId="neoforge"
+type="required"
+versionRange="[${neo_version},)"
+side="BOTH"
+
+[[dependencies.axiombreaker]]
+modId="particledrawing"
+type="required"
+versionRange="[${pd_version},)"
+ordering="AFTER"
+side="BOTH"

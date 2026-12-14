@@ -1,0 +1,512 @@
+{
+  "gui_light": "front",
+  "textures": {
+    "particle": "#black",
+    "black": "minecraft:block/obsidian",
+    "bark": "minecraft:block/polished_blackstone",
+    "gold": "minecraft:block/raw_gold_block",
+    "verdigris": "minecraft:block/oxidized_copper",
+    "socket": "minecraft:block/crying_obsidian",
+    "iris": "minecraft:block/shroomlight",
+    "glint": "minecraft:block/pearlescent_froglight_top",
+    "pupil": "minecraft:block/black_concrete"
+  },
+  "display": {
+    "thirdperson_righthand": {
+      "rotation": [0, -66, 22],
+      "translation": [0, 2, 0.7],
+      "scale": [0.85, 0.85, 0.85]
+    },
+    "firstperson_righthand": {
+      "rotation": [7, -17, 4],
+      "translation": [0.23, 1.1, 0],
+      "scale": [0.59, 0.59, 0.59]
+    },
+    "gui": {
+      "rotation": [5, -12, -8],
+      "translation": [0, 0, 0],
+      "scale": [0.93, 0.93, 0.93]
+    },
+    "ground": {
+      "translation": [0, 3, 0],
+      "scale": [0.54, 0.54, 0.54]
+    }
+  },
+  "elements": [
+    {
+      "name": "Split heel",
+      "from": [7.12, 0.335, 7.52],
+      "to": [8.72, 1.285, 8.72],
+      "rotation": {"origin": [7.92, 0.81, 8.12], "axis": "z", "angle": -22.5},
+      "faces": {
+        "north": {"texture": "#black"},
+        "south": {"texture": "#black"},
+        "east": {"texture": "#black"},
+        "west": {"texture": "#black"},
+        "up": {"texture": "#black"},
+        "down": {"texture": "#black"}
+      }
+    },
+    {
+      "name": "Lower crook",
+      "from": [6.97, 0.59, 7.56],
+      "to": [7.99, 3.87, 8.64],
+      "rotation": {"origin": [7.48, 2.23, 8.1], "axis": "z", "angle": 11.25},
+      "faces": {
+        "north": {"texture": "#black"},
+        "south": {"texture": "#black"},
+        "east": {"texture": "#black"},
+        "west": {"texture": "#black"},
+        "up": {"texture": "#black"},
+        "down": {"texture": "#black"}
+      }
+    },
+    {
+      "name": "Lower ridge",
+      "from": [6.97, 0.86, 8.33],
+      "to": [7.35, 3.24, 8.71],
+      "rotation": {"origin": [7.16, 2.05, 8.52], "axis": "z", "angle": 11.25},
+      "faces": {
+        "north": {"texture": "#bark"},
+        "south": {"texture": "#bark"},
+        "east": {"texture": "#bark"},
+        "west": {"texture": "#bark"},
+        "up": {"texture": "#bark"},
+        "down": {"texture": "#bark"}
+      }
+    },
+    {
+      "name": "Handgrip",
+      "from": [7.11, 3.245, 7.355],
+      "to": [8.25, 5.995, 8.505],
+      "rotation": {"origin": [7.68, 4.62, 7.93], "axis": "z", "angle": -11.25},
+      "faces": {
+        "north": {"texture": "#bark"},
+        "south": {"texture": "#bark"},
+        "east": {"texture": "#bark"},
+        "west": {"texture": "#bark"},
+        "up": {"texture": "#bark"},
+        "down": {"texture": "#bark"}
+      }
+    },
+    {
+      "name": "Lower grip binding",
+      "from": [6.72, 3.585, 7.375],
+      "to": [8.04, 3.855, 8.685],
+      "rotation": {"origin": [7.38, 3.72, 8.03], "axis": "z", "angle": -22.5},
+      "faces": {
+        "north": {"texture": "#verdigris"},
+        "south": {"texture": "#verdigris"},
+        "east": {"texture": "#verdigris"},
+        "west": {"texture": "#verdigris"},
+        "up": {"texture": "#verdigris"},
+        "down": {"texture": "#verdigris"}
+      }
+    },
+    {
+      "name": "Upper grip binding",
+      "from": [7.195, 5.36, 7.265],
+      "to": [8.565, 5.6, 8.555],
+      "rotation": {"origin": [7.88, 5.48, 7.91], "axis": "z", "angle": 22.5},
+      "faces": {
+        "north": {"texture": "#gold"},
+        "south": {"texture": "#gold"},
+        "east": {"texture": "#gold"},
+        "west": {"texture": "#gold"},
+        "up": {"texture": "#gold"},
+        "down": {"texture": "#gold"}
+      }
+    },
+    {
+      "name": "Upper crook",
+      "from": [7.865, 5.38, 7.53],
+      "to": [8.895, 8.22, 8.61],
+      "rotation": {"origin": [8.38, 6.8, 8.07], "axis": "z", "angle": -22.5},
+      "faces": {
+        "north": {"texture": "#black"},
+        "south": {"texture": "#black"},
+        "east": {"texture": "#black"},
+        "west": {"texture": "#black"},
+        "up": {"texture": "#black"},
+        "down": {"texture": "#black"}
+      }
+    },
+    {
+      "name": "Raised upper ridge",
+      "from": [8.46, 5.655, 8.39],
+      "to": [8.9, 8.225, 8.81],
+      "rotation": {"origin": [8.68, 6.94, 8.6], "axis": "z", "angle": -22.5},
+      "faces": {
+        "north": {"texture": "#bark"},
+        "south": {"texture": "#bark"},
+        "east": {"texture": "#bark"},
+        "west": {"texture": "#bark"},
+        "up": {"texture": "#bark"},
+        "down": {"texture": "#bark"}
+      }
+    },
+    {
+      "name": "Offset neck",
+      "from": [8.015, 7.63, 7.285],
+      "to": [9.305, 9.81, 8.715],
+      "rotation": {"origin": [8.66, 8.72, 8], "axis": "z", "angle": 22.5},
+      "faces": {
+        "north": {"texture": "#black"},
+        "south": {"texture": "#black"},
+        "east": {"texture": "#black"},
+        "west": {"texture": "#black"},
+        "up": {"texture": "#black"},
+        "down": {"texture": "#black"}
+      }
+    },
+    {
+      "name": "Neck knot",
+      "from": [7.565, 8.995, 7.14],
+      "to": [9.115, 10.125, 8.86],
+      "rotation": {"origin": [8.34, 9.56, 8], "axis": "z", "angle": -22.5},
+      "faces": {
+        "north": {"texture": "#socket"},
+        "south": {"texture": "#socket"},
+        "east": {"texture": "#socket"},
+        "west": {"texture": "#socket"},
+        "up": {"texture": "#socket"},
+        "down": {"texture": "#socket"}
+      }
+    },
+    {
+      "name": "Left root",
+      "from": [6.895, 9.13, 7.28],
+      "to": [7.845, 11.23, 8.76],
+      "rotation": {"origin": [7.37, 10.18, 8.02], "axis": "z", "angle": 45},
+      "faces": {
+        "north": {"texture": "#black"},
+        "south": {"texture": "#black"},
+        "east": {"texture": "#black"},
+        "west": {"texture": "#black"},
+        "up": {"texture": "#black"},
+        "down": {"texture": "#black"}
+      }
+    },
+    {
+      "name": "Left lower claw",
+      "from": [6.145, 10.315, 7.32],
+      "to": [6.915, 12.365, 8.72],
+      "rotation": {"origin": [6.53, 11.34, 8.02], "axis": "z", "angle": 22.5},
+      "faces": {
+        "north": {"texture": "#verdigris"},
+        "south": {"texture": "#verdigris"},
+        "east": {"texture": "#verdigris"},
+        "west": {"texture": "#verdigris"},
+        "up": {"texture": "#verdigris"},
+        "down": {"texture": "#verdigris"}
+      }
+    },
+    {
+      "name": "Left upper claw",
+      "from": [6.07, 12.115, 7.385],
+      "to": [6.65, 13.925, 8.655],
+      "rotation": {"origin": [6.36, 13.02, 8.02], "axis": "z", "angle": -11.25},
+      "faces": {
+        "north": {"texture": "#gold"},
+        "south": {"texture": "#gold"},
+        "east": {"texture": "#gold"},
+        "west": {"texture": "#gold"},
+        "up": {"texture": "#gold"},
+        "down": {"texture": "#gold"}
+      }
+    },
+    {
+      "name": "Left inward tip",
+      "from": [6.73, 13.515, 7.73],
+      "to": [7.19, 15.165, 8.59],
+      "rotation": {"origin": [6.96, 14.34, 8.16], "axis": "z", "angle": -45},
+      "faces": {
+        "north": {"texture": "#verdigris"},
+        "south": {"texture": "#verdigris"},
+        "east": {"texture": "#verdigris"},
+        "west": {"texture": "#verdigris"},
+        "up": {"texture": "#verdigris"},
+        "down": {"texture": "#verdigris"}
+      }
+    },
+    {
+      "name": "Left thorn",
+      "from": [5.945, 12.08, 8.34],
+      "to": [6.295, 13.72, 8.8],
+      "rotation": {"origin": [6.12, 12.9, 8.57], "axis": "x", "angle": 22.5},
+      "faces": {
+        "north": {"texture": "#black"},
+        "south": {"texture": "#black"},
+        "east": {"texture": "#black"},
+        "west": {"texture": "#black"},
+        "up": {"texture": "#black"},
+        "down": {"texture": "#black"}
+      }
+    },
+    {
+      "name": "Right root",
+      "from": [8.905, 9.37, 7.375],
+      "to": [9.815, 11.39, 8.925],
+      "rotation": {"origin": [9.36, 10.38, 8.15], "axis": "z", "angle": -45},
+      "faces": {
+        "north": {"texture": "#black"},
+        "south": {"texture": "#black"},
+        "east": {"texture": "#black"},
+        "west": {"texture": "#black"},
+        "up": {"texture": "#black"},
+        "down": {"texture": "#black"}
+      }
+    },
+    {
+      "name": "Right lower claw",
+      "from": [9.905, 10.64, 7.475],
+      "to": [10.635, 12.72, 8.825],
+      "rotation": {"origin": [10.27, 11.68, 8.15], "axis": "z", "angle": -22.5},
+      "faces": {
+        "north": {"texture": "#gold"},
+        "south": {"texture": "#gold"},
+        "east": {"texture": "#gold"},
+        "west": {"texture": "#gold"},
+        "up": {"texture": "#gold"},
+        "down": {"texture": "#gold"}
+      }
+    },
+    {
+      "name": "Right upper claw",
+      "from": [10.195, 12.535, 7.53],
+      "to": [10.825, 14.185, 8.77],
+      "rotation": {"origin": [10.51, 13.36, 8.15], "axis": "z", "angle": 11.25},
+      "faces": {
+        "north": {"texture": "#verdigris"},
+        "south": {"texture": "#verdigris"},
+        "east": {"texture": "#verdigris"},
+        "west": {"texture": "#verdigris"},
+        "up": {"texture": "#verdigris"},
+        "down": {"texture": "#verdigris"}
+      }
+    },
+    {
+      "name": "Right inward tip",
+      "from": [9.77, 13.805, 7.82],
+      "to": [10.27, 15.555, 8.76],
+      "rotation": {"origin": [10.02, 14.68, 8.29], "axis": "z", "angle": 45},
+      "faces": {
+        "north": {"texture": "#gold"},
+        "south": {"texture": "#gold"},
+        "east": {"texture": "#gold"},
+        "west": {"texture": "#gold"},
+        "up": {"texture": "#gold"},
+        "down": {"texture": "#gold"}
+      }
+    },
+    {
+      "name": "Rear hook",
+      "from": [8.415, 9.295, 8.72],
+      "to": [9.085, 11.945, 9.46],
+      "rotation": {"origin": [8.75, 10.62, 9.09], "axis": "x", "angle": 22.5},
+      "faces": {
+        "north": {"texture": "#black"},
+        "south": {"texture": "#black"},
+        "east": {"texture": "#black"},
+        "west": {"texture": "#black"},
+        "up": {"texture": "#black"},
+        "down": {"texture": "#black"}
+      }
+    },
+    {
+      "name": "Lower socket point",
+      "from": [7.825, 10.055, 7.44],
+      "to": [8.875, 11.085, 8.56],
+      "rotation": {"origin": [8.35, 10.57, 8], "axis": "z", "angle": 45},
+      "faces": {
+        "north": {"texture": "#socket"},
+        "south": {"texture": "#socket"},
+        "east": {"texture": "#socket"},
+        "west": {"texture": "#socket"},
+        "up": {"texture": "#socket"},
+        "down": {"texture": "#socket"}
+      }
+    },
+    {
+      "name": "Narrow socket",
+      "from": [7.29, 10.625, 7.39],
+      "to": [9.41, 14.115, 8.61],
+      "faces": {
+        "north": {"texture": "#socket"},
+        "south": {"texture": "#socket"},
+        "east": {"texture": "#socket"},
+        "west": {"texture": "#socket"},
+        "up": {"texture": "#socket"},
+        "down": {"texture": "#socket"}
+      }
+    },
+    {
+      "name": "Upper socket point",
+      "from": [7.75, 13.47, 7.435],
+      "to": [8.95, 14.67, 8.565],
+      "rotation": {"origin": [8.35, 14.07, 8], "axis": "z", "angle": 45},
+      "faces": {
+        "north": {"texture": "#socket"},
+        "south": {"texture": "#socket"},
+        "east": {"texture": "#socket"},
+        "west": {"texture": "#socket"},
+        "up": {"texture": "#socket"},
+        "down": {"texture": "#socket"}
+      }
+    },
+    {
+      "name": "Iris lower point",
+      "from": [8.035, 10.625, 7.28],
+      "to": [8.665, 11.255, 8.72],
+      "rotation": {"origin": [8.35, 10.94, 8], "axis": "z", "angle": 45},
+      "light_emission": 13,
+      "faces": {
+        "north": {"texture": "#iris", "uv": [4, 4, 12, 12]},
+        "south": {"texture": "#iris", "uv": [4, 4, 12, 12]},
+        "east": {"texture": "#iris", "uv": [4, 4, 12, 12]},
+        "west": {"texture": "#iris", "uv": [4, 4, 12, 12]},
+        "up": {"texture": "#iris", "uv": [4, 4, 12, 12]},
+        "down": {"texture": "#iris", "uv": [4, 4, 12, 12]}
+      }
+    },
+    {
+      "name": "Amber iris",
+      "from": [7.56, 10.86, 7.255],
+      "to": [9.14, 13.8, 8.745],
+      "light_emission": 13,
+      "faces": {
+        "north": {"texture": "#iris", "uv": [3, 2, 13, 14]},
+        "south": {"texture": "#iris", "uv": [3, 2, 13, 14]},
+        "east": {"texture": "#iris", "uv": [3, 2, 13, 14]},
+        "west": {"texture": "#iris", "uv": [3, 2, 13, 14]},
+        "up": {"texture": "#iris", "uv": [3, 2, 13, 14]},
+        "down": {"texture": "#iris", "uv": [3, 2, 13, 14]}
+      }
+    },
+    {
+      "name": "Iris upper point",
+      "from": [7.985, 13.445, 7.28],
+      "to": [8.715, 14.175, 8.72],
+      "rotation": {"origin": [8.35, 13.81, 8], "axis": "z", "angle": 45},
+      "light_emission": 13,
+      "faces": {
+        "north": {"texture": "#iris", "uv": [4, 4, 12, 12]},
+        "south": {"texture": "#iris", "uv": [4, 4, 12, 12]},
+        "east": {"texture": "#iris", "uv": [4, 4, 12, 12]},
+        "west": {"texture": "#iris", "uv": [4, 4, 12, 12]},
+        "up": {"texture": "#iris", "uv": [4, 4, 12, 12]},
+        "down": {"texture": "#iris", "uv": [4, 4, 12, 12]}
+      }
+    },
+    {
+      "name": "Front pupil",
+      "from": [8.2, 11.285, 7.17],
+      "to": [8.5, 13.455, 7.29],
+      "faces": {
+        "north": {"texture": "#pupil"},
+        "south": {"texture": "#pupil"},
+        "east": {"texture": "#pupil"},
+        "west": {"texture": "#pupil"},
+        "up": {"texture": "#pupil"},
+        "down": {"texture": "#pupil"}
+      }
+    },
+    {
+      "name": "Front upper pupil tip",
+      "from": [8.2475, 13.3375, 7.163],
+      "to": [8.4525, 13.5425, 7.291],
+      "rotation": {"origin": [8.35, 13.44, 7.227], "axis": "z", "angle": 45},
+      "faces": {
+        "north": {"texture": "#pupil"},
+        "south": {"texture": "#pupil"},
+        "east": {"texture": "#pupil"},
+        "west": {"texture": "#pupil"},
+        "up": {"texture": "#pupil"},
+        "down": {"texture": "#pupil"}
+      }
+    },
+    {
+      "name": "Front lower pupil tip",
+      "from": [8.2475, 11.1975, 7.163],
+      "to": [8.4525, 11.4025, 7.291],
+      "rotation": {"origin": [8.35, 11.3, 7.227], "axis": "z", "angle": 45},
+      "faces": {
+        "north": {"texture": "#pupil"},
+        "south": {"texture": "#pupil"},
+        "east": {"texture": "#pupil"},
+        "west": {"texture": "#pupil"},
+        "up": {"texture": "#pupil"},
+        "down": {"texture": "#pupil"}
+      }
+    },
+    {
+      "name": "Front iris glint",
+      "from": [7.895, 12.76, 7.1775],
+      "to": [8.105, 13.18, 7.2825],
+      "light_emission": 15,
+      "faces": {
+        "north": {"texture": "#glint", "uv": [7, 7, 9, 9]},
+        "south": {"texture": "#glint", "uv": [7, 7, 9, 9]},
+        "east": {"texture": "#glint", "uv": [7, 7, 9, 9]},
+        "west": {"texture": "#glint", "uv": [7, 7, 9, 9]},
+        "up": {"texture": "#glint", "uv": [7, 7, 9, 9]},
+        "down": {"texture": "#glint", "uv": [7, 7, 9, 9]}
+      }
+    },
+    {
+      "name": "Back pupil",
+      "from": [8.2, 11.285, 8.71],
+      "to": [8.5, 13.455, 8.83],
+      "faces": {
+        "north": {"texture": "#pupil"},
+        "south": {"texture": "#pupil"},
+        "east": {"texture": "#pupil"},
+        "west": {"texture": "#pupil"},
+        "up": {"texture": "#pupil"},
+        "down": {"texture": "#pupil"}
+      }
+    },
+    {
+      "name": "Back upper pupil tip",
+      "from": [8.2475, 13.3375, 8.709],
+      "to": [8.4525, 13.5425, 8.837],
+      "rotation": {"origin": [8.35, 13.44, 8.773], "axis": "z", "angle": 45},
+      "faces": {
+        "north": {"texture": "#pupil"},
+        "south": {"texture": "#pupil"},
+        "east": {"texture": "#pupil"},
+        "west": {"texture": "#pupil"},
+        "up": {"texture": "#pupil"},
+        "down": {"texture": "#pupil"}
+      }
+    },
+    {
+      "name": "Back lower pupil tip",
+      "from": [8.2475, 11.1975, 8.709],
+      "to": [8.4525, 11.4025, 8.837],
+      "rotation": {"origin": [8.35, 11.3, 8.773], "axis": "z", "angle": 45},
+      "faces": {
+        "north": {"texture": "#pupil"},
+        "south": {"texture": "#pupil"},
+        "east": {"texture": "#pupil"},
+        "west": {"texture": "#pupil"},
+        "up": {"texture": "#pupil"},
+        "down": {"texture": "#pupil"}
+      }
+    },
+    {
+      "name": "Back iris glint",
+      "from": [8.595, 12.76, 8.7175],
+      "to": [8.805, 13.18, 8.8225],
+      "light_emission": 15,
+      "faces": {
+        "north": {"texture": "#glint", "uv": [7, 7, 9, 9]},
+        "south": {"texture": "#glint", "uv": [7, 7, 9, 9]},
+        "east": {"texture": "#glint", "uv": [7, 7, 9, 9]},
+        "west": {"texture": "#glint", "uv": [7, 7, 9, 9]},
+        "up": {"texture": "#glint", "uv": [7, 7, 9, 9]},
+        "down": {"texture": "#glint", "uv": [7, 7, 9, 9]}
+      }
+    }
+  ]
+}

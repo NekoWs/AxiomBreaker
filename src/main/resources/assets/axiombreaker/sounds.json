@@ -1,0 +1,121 @@
+{
+  "starfire_uplift": {
+    "subtitle": "subtitles.axiombreaker.starfire_uplift",
+    "sounds": [{ "name": "axiombreaker:starfire_uplift", "attenuation_distance": 128, "preload": true }]
+  },
+  "starfire_tempest": {
+    "subtitle": "subtitles.axiombreaker.starfire_tempest",
+    "sounds": [{ "name": "axiombreaker:starfire_tempest", "attenuation_distance": 128, "preload": true }]
+  },
+  "starfire_collapse": {
+    "subtitle": "subtitles.axiombreaker.starfire_collapse",
+    "sounds": [{ "name": "axiombreaker:starfire_collapse", "attenuation_distance": 128, "preload": true }]
+  },
+  "starfire_nova": {
+    "subtitle": "subtitles.axiombreaker.starfire_nova",
+    "sounds": [{ "name": "axiombreaker:starfire_nova", "attenuation_distance": 128, "preload": true }]
+  },
+  "starfire_echo": {
+    "subtitle": "subtitles.axiombreaker.starfire_echo",
+    "sounds": [{ "name": "axiombreaker:starfire_echo", "attenuation_distance": 128, "preload": true }]
+  },
+  "abyss_whispers": {
+    "sounds": [{ "name": "axiombreaker:abyss_whispers", "attenuation_distance": 128, "preload": true }]
+  },
+  "abyss_approach": {
+    "sounds": [{ "name": "axiombreaker:abyss_approach", "attenuation_distance": 128, "preload": true }]
+  },
+  "abyss_rend": {
+    "sounds": [{ "name": "axiombreaker:abyss_rend", "attenuation_distance": 128, "preload": true }]
+  },
+  "edict": {
+    "sounds": [
+      {
+        "name": "axiombreaker:edict",
+        "attenuation_distance": 128,
+        "preload": true
+      }
+    ]
+  },
+  "horizon": {
+    "sounds": [
+      {
+        "name": "axiombreaker:horizon",
+        "attenuation_distance": 128,
+        "preload": true
+      }
+    ]
+  },
+  "gaze": {
+    "sounds": [
+      {
+        "name": "axiombreaker:gaze",
+        "attenuation_distance": 128,
+        "preload": true
+      }
+    ]
+  },
+  "sentence": {
+    "sounds": [
+      {
+        "name": "axiombreaker:sentence",
+        "attenuation_distance": 128,
+        "preload": true
+      }
+    ]
+  },
+  "silence": {
+    "sounds": [
+      {
+        "name": "axiombreaker:silence",
+        "attenuation_distance": 128,
+        "preload": true
+      }
+    ]
+  },
+  "glass_edict": {
+    "sounds": [
+      {
+        "name": "axiombreaker:glass_edict",
+        "attenuation_distance": 128,
+        "preload": true
+      }
+    ]
+  },
+  "glass_horizon": {
+    "sounds": [
+      {
+        "name": "axiombreaker:glass_horizon",
+        "attenuation_distance": 128,
+        "preload": true
+      }
+    ]
+  },
+  "glass_gaze": {
+    "sounds": [
+      {
+        "name": "axiombreaker:glass_gaze",
+        "attenuation_distance": 128,
+        "preload": true
+      }
+    ]
+  },
+  "glass_sentence": {
+    "sounds": [
+      {
+        "name": "axiombreaker:glass_sentence",
+        "attenuation_distance": 128,
+        "preload": true
+      }
+    ]
+  },
+  "glass_silence": {
+    "sounds": [
+      {
+        "name": "axiombreaker:glass_silence",
+        "attenuation_distance": 128,
+        "preload": true
+      }
+    ]
+  }
+}

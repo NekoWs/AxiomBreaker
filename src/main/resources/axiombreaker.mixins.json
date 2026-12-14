@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "work.nekow.axiombreaker.mixin",
+  "mixins": ["WitherBar"],
+  "client": ["DrownedDeath", "SpiritPose"]
+}

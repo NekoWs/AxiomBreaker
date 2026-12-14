@@ -1,0 +1,9 @@
+{
+  "parent": "axiombreaker:item/ninefold_glass",
+  "textures": {
+    "metal": "minecraft:block/yellow_concrete",
+    "blue": "minecraft:block/blue_concrete",
+    "glass": "minecraft:block/diamond_block",
+    "light": "minecraft:block/sea_lantern"
+  }
+}

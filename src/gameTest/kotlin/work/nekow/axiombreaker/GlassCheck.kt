@@ -1,0 +1,247 @@
+package work.nekow.axiombreaker
+
+import com.mojang.authlib.GameProfile
+import io.netty.buffer.Unpooled
+import net.minecraft.core.registries.BuiltInRegistries
+import net.minecraft.core.registries.Registries
+import net.minecraft.gametest.framework.FunctionGameTestInstance
+import net.minecraft.gametest.framework.GameTestHelper
+import net.minecraft.gametest.framework.TestData
+import net.minecraft.network.FriendlyByteBuf
+import net.minecraft.resources.Identifier
+import net.minecraft.resources.ResourceKey
+import net.minecraft.world.InteractionHand
+import net.minecraft.world.InteractionResult
+import net.minecraft.world.damagesource.DamageTypes
+import net.minecraft.world.entity.EntityTypes
+import net.minecraft.world.entity.LivingEntity
+import net.minecraft.world.entity.ai.attributes.Attributes
+import net.minecraft.world.item.ItemStack
+import net.minecraft.world.phys.Vec3
+import net.neoforged.bus.api.SubscribeEvent
+import net.neoforged.fml.common.EventBusSubscriber
+import net.neoforged.neoforge.common.NeoForge
+import net.neoforged.neoforge.common.util.FakePlayerFactory
+import net.neoforged.neoforge.event.PlayLevelSoundEvent
+import net.neoforged.neoforge.event.RegisterGameTestsEvent
+import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent
+import net.neoforged.neoforge.event.entity.player.PlayerEvent
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent
+import net.neoforged.neoforge.event.tick.PlayerTickEvent
+import work.nekow.axiombreaker.glass.EclipseMotion
+import java.util.UUID
+import java.util.function.Consumer
+import kotlin.math.floor
+
+@EventBusSubscriber(modid = "axiombreaker")
+object GlassCheck {
+    @JvmStatic @SubscribeEvent
+    fun register(event: RegisterGameTestsEvent) {
+        val name = id("ninefold_glass")
+        val environment = event.registerEnvironment(name)
+        val data = TestData(environment, Identifier.withDefaultNamespace("empty"), 420, 0, true)
+        event.registerTest(name, object : FunctionGameTestInstance(ResourceKey.create(Registries.TEST_FUNCTION, name), data) {
+            override fun run(helper: GameTestHelper) {
+                checkPayload()
+                checkMotion()
+                checkCasts(helper)
+            }
+        })
+    }
+
+    private fun id(path: String) = Identifier.fromNamespaceAndPath("axiombreaker", path)
+
+    private fun checkPayload() {
+        val rites = listOf(Rite.DECREE, Rite.PIXEL, Rite.ABYSS, Rite.GLASS, Rite.GLASS_PIXEL, Rite.STARFIRE)
+        val center = Vec3(2.5, -3.25, 4.75)
+        val forward = Vec3(-.6, .0, .8)
+        val scenes = rites.map { rite ->
+            val plain = Manifestation(center, forward, 3.125, startedAt = 7_000_000_022L)
+            if (rite == Rite.ABYSS) plain.copy(rite = rite, gazeAt = center.add(.125, 1.0625, -.25), casterId = 439)
+            else plain.copy(rite = rite)
+        }
+        val buffer = FriendlyByteBuf(Unpooled.buffer())
+        try {
+            for ((tag, scene) in scenes.withIndex()) {
+                val start = buffer.writerIndex()
+                Manifestation.codec.encode(buffer, scene)
+                // Center, forward and rise occupy the first seven doubles.
+                check(buffer.getUnsignedByte(start + 7 * Double.SIZE_BYTES).toInt() == tag)
+            }
+            for (scene in scenes) {
+                val decoded = Manifestation.codec.decode(buffer)
+                check(decoded == scene && decoded.type() == scene.type()) { "Payload changed on round trip: $decoded vs. $scene" }
+                check(decoded.rite.glass == (scene.rite in listOf(Rite.GLASS, Rite.GLASS_PIXEL)))
+                check(decoded.pixel == (scene.rite in listOf(Rite.PIXEL, Rite.GLASS_PIXEL)))
+                check(decoded.rite.pixel == decoded.pixel)
+            }
+            check(!buffer.isReadable) { "Manifestation codec left extra bytes" }
+        } finally {
+            buffer.release()
+        }
+    }
+
+    private fun checkMotion() {
+        val first = EclipseMotion(SpellTiming.CUT.toDouble())
+        val second = EclipseMotion(SpellTiming.FOLD.toDouble())
+        val last = EclipseMotion(SpellTiming.CLOSE.toDouble())
+        check(first.cutHit == 1.0 && first.fissure == 1.0 && first.foldHit == .0)
+        check(second.foldHit == 1.0 && second.petals == 1.0 && second.cutHit == .0)
+        check(last.flash == 1.0 && last.remaining == .0 && last.foldHit == .0)
+        val ready = EclipseMotion(SpellTiming.CUT - 4.0)
+        check(ready.lock == 1.0 && ready.cutFront > .0 && first.cutFront < .0 && first.cutTail > .0)
+        check(EclipseMotion(SpellTiming.FOLD - 5.0).thrust == .0)
+        check(second.thrust == 1.0 && EclipseMotion(SpellTiming.FOLD + 8.0).thrust == .0)
+        fun star(offset: Double) = EclipseMotion(SpellTiming.CLOSE + offset)
+        check(star(-6.0).descent == .0 && star(-2.0).remaining == .0)
+        check(star(-1.0).descent == 1.0 && star(-1.0).groundStrike < 1.0)
+        check(last.groundStrike == 1.0 && SpellTiming.waveRadius(.0) == 1.5)
+        for (step in -24..0) {
+            val motion = star(step / 4.0)
+            check(motion.groundStrike == .0 || motion.descent == 1.0)
+            check((motion.groundStrike == 1.0) == (motion.close == .0))
+        }
+        check(star(-4.0).starSpan == .0 && star(-2.0).starSpan in 1.0..last.starSpan)
+        check(last.starSpan >= 100.0 && star(5.0).starSpan == last.starSpan)
+        check(star(10.0).starSpan in 1.0..last.starSpan && star(17.0).starSpan == .0)
+        check(star(17.0).starCore > .0 && star(20.0).starCore == .0)
+        for (offset in listOf(-1.0, -.5, .0, .5, 1.0)) {
+            val slash = EclipseMotion(SpellTiming.CUT + offset)
+            val fold = EclipseMotion(SpellTiming.FOLD + offset)
+            check(slash.cutHit > .94 && slash.sweep > .94)
+            check(fold.foldHit > .94 && fold.thrust > .94)
+            check(star(offset).flash > .94)
+        }
+    }
+
+    private fun checkCasts(helper: GameTestHelper) {
+        val caster = FakePlayerFactory.get(helper.level, GameProfile(UUID.randomUUID(), "[AxiomGlass]"))
+        val main = InteractionHand.MAIN_HAND
+        val off = InteractionHand.OFF_HAND
+        fun staff(path: String) = ItemStack(BuiltInRegistries.ITEM.getValue(id(path)))
+        val glass = staff("ninefold_glass")
+        val pixel = staff("ninefold_glass_pixel")
+        val staffs = listOf(glass, pixel, staff("hoarfrost"), staff("hoarfrost_pixel"), staff("abyssal_gaze"), staff("starfire_maelstrom"))
+        check(staffs.none { it.isEmpty } && staffs.map { it.item }.distinct().size == staffs.size)
+        val cooldownGroup = caster.cooldowns.getCooldownGroup(glass)
+        check(cooldownGroup == id("hoarfrost") && staffs.all { caster.cooldowns.getCooldownGroup(it) == cooldownGroup })
+        caster.setItemInHand(main, glass)
+        caster.setItemInHand(off, pixel)
+
+        // Keep both targets in the template's ticking chunk, above the other test stages.
+        val template = helper.absoluteVec(Vec3(.5, 180.0, .5))
+        val center = Vec3(floor(template.x / 16) * 16 + 8.5, template.y, floor(template.z / 16) * 16 + 8.5)
+        val bus = NeoForge.EVENT_BUS
+        val expectedCues = listOf(0 to "glass_edict", 14 to "glass_horizon", 54 to "glass_gaze",
+            106 to "glass_sentence", 148 to "glass_silence")
+        val expectedHits = listOf(106 to 30f, 124 to 60f, 148 to 200f)
+
+        fun cast(hand: InteractionHand, startTick: Long, done: () -> Unit) {
+            lateinit var target: LivingEntity
+            val cues = mutableListOf<Pair<Int, String>>()
+            val hits = mutableListOf<Pair<Int, Float>>()
+            var age = 0
+            var capturedAt = 0
+            val hear = Consumer<PlayLevelSoundEvent.AtPosition> { event ->
+                val sound = event.sound?.value()?.location() ?: return@Consumer
+                if (sound.namespace == "axiombreaker" && event.position.x == center.x &&
+                    event.position.z == center.z && event.position.y in center.y..center.y + 40.0) {
+                    cues.add(age to sound.path)
+                }
+            }
+            val hit = Consumer<LivingIncomingDamageEvent> { event ->
+                if (event.entity === target) {
+                    check(event.source.`is`(DamageTypes.INDIRECT_MAGIC) && event.source.entity === caster)
+                    hits.add(age to event.originalAmount)
+                }
+            }
+
+            fun observe(action: () -> Unit) {
+                bus.addListener(PlayLevelSoundEvent.AtPosition::class.java, hear)
+                bus.addListener(LivingIncomingDamageEvent::class.java, hit)
+                try {
+                    action()
+                } finally {
+                    bus.unregister(hit)
+                    bus.unregister(hear)
+                }
+            }
+
+            fun cleanupCast() {
+                bus.post(PlayerEvent.PlayerLoggedOutEvent(caster))
+                caster.cooldowns.removeCooldown(cooldownGroup)
+                target.discard()
+            }
+
+            fun at(tick: Long, action: () -> Unit) {
+                helper.runAtTickTime(tick) {
+                    try {
+                        action()
+                    } catch (error: Exception) {
+                        cleanupCast()
+                        throw error
+                    }
+                }
+            }
+
+            fun use(which: InteractionHand) = caster.getItemInHand(which).use(helper.level, caster, which)
+            helper.runAtTickTime(startTick - 3) {
+                target = helper.spawnWithNoFreeWill(EntityTypes.COW, helper.relativeVec(center)).apply {
+                    snapTo(center)
+                    setNoAi(true)
+                    setNoGravity(true)
+                    getAttribute(Attributes.MAX_HEALTH)!!.baseValue = 100.0
+                    health = 100f
+                }
+            }
+
+            at(startTick) {
+                check(target.tickCount > 0) { "Glass target is outside ticking chunks" }
+                capturedAt = target.tickCount
+                caster.snapTo(center.add(.0, .0, -5.0), 0f, 8f)
+                check(Targeting.find(caster) === target) { "Glass staff could not aim at the target" }
+                observe {
+                    val result = if (hand == main) {
+                        val click = PlayerInteractEvent.EntityInteract(caster, hand, target, target.position())
+                        bus.post(click)
+                        check(click.isCanceled) { "Glass staff did not intercept entity interaction" }
+                        click.cancellationResult
+                    } else use(hand)
+                    check(result.consumesAction()) { "Glass cast failed from $hand" }
+                    check(staffs.all(caster.cooldowns::isOnCooldown)) { "Glass cast did not cool down all staffs" }
+                    check(use(if (hand == main) off else main) == InteractionResult.FAIL) { "Swapping glass staffs bypassed cooldown" }
+                }
+                check(cues == expectedCues.take(1) && hits.isEmpty()) { "Unexpected glass cast start: $cues, $hits" }
+                check(Stasis.held(target) && Stasis.path(target)?.glass == true && !Stasis.held(caster))
+                caster.snapTo(center.add(.0, .0, -5.0), 180f, 0f)
+            }
+
+            for (elapsed in 1..192) at(startTick + elapsed) {
+                age = elapsed
+                caster.cooldowns.tick()
+                observe { bus.post(PlayerTickEvent.Post(caster)) }
+                check(staffs.all { caster.cooldowns.isOnCooldown(it) == (age < 192) }) { "Glass cooldown diverged at t$age" }
+                check(cues == expectedCues.filter { it.first <= age }) { "Unexpected glass cues from $hand at t$age: $cues" }
+                check(hits == expectedHits.filter { it.first <= age }) { "Unexpected glass damage from $hand at t$age: $hits" }
+                if (age < SpellTiming.CLOSE) {
+                    check(Stasis.held(target) && target.tickCount == capturedAt) { "Glass target ticked in stasis at t$age" }
+                    check(Stasis.path(target)?.glass == true) { "Glass stasis marker was lost at t$age" }
+                    if (age == SpellTiming.FIRST_TRANSFER) check(target.y > center.y + 10)
+                } else if (age == SpellTiming.CLOSE) {
+                    check(!Stasis.held(target) && !target.isAlive) { "Glass target survived or remained in stasis after closure" }
+                }
+                if (age == 192) {
+                    cleanupCast()
+                    done()
+                }
+            }
+        }
+
+        cast(main, 3) {}
+        cast(off, 199) {
+            caster.setItemInHand(main, ItemStack.EMPTY)
+            caster.setItemInHand(off, ItemStack.EMPTY)
+            helper.succeed()
+        }
+    }
+}

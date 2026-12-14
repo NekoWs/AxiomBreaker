@@ -1,0 +1,5 @@
+allprojects {
+    afterEvaluate {
+        sourceSets.main.kotlin.srcDir 'src/gameTest/kotlin'
+    }
+}

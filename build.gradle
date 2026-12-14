@@ -1,0 +1,81 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.gradle.userdev' version '7.1.39'
+    id 'org.jetbrains.kotlin.jvm' version '2.4.10'
+}
+
+group = 'work.nekow'
+version = '1.0.0'
+base.archivesName = 'axiombreaker-26.3-neoforge'
+java.toolchain.languageVersion = JavaLanguageVersion.of(25)
+
+repositories {
+    mavenCentral()
+    exclusiveContent {
+        forRepository { maven { url = 'https://maven.neoforged.net/releases' } }
+        filter {
+            includeModule 'net.neoforged', 'neoforge'
+            includeModule 'net.neoforged', 'neoform'
+        }
+    }
+}
+
+// The local procedural build and the published artifact can share a version.
+// Use the jar in place so rebuilding PD also updates the next IDE run.
+def siblingPd = file("../ParticleDrawing/build/libs/particledrawing-26.3-neoforge-${pd_version}.jar")
+def localPd = providers.gradleProperty('pdJar').map { file(it) }.getOrElse(siblingPd)
+if (providers.gradleProperty('pdJar').isPresent() && !localPd.isFile()) {
+    throw new GradleException("ParticleDrawing JAR not found: ${localPd}")
+}
+
+// NeoGradle otherwise fetches Mojang's launcher manifest during every IDEA sync.
+// Reuse the two cached manifests for this pinned game version only.
+def start = gradle.startParameter
+if (localPd.isFile() && !start.offline && !start.refreshDependencies) {
+    def cache = extensions.getByType(net.neoforged.gradle.dsl.common.extensions.MinecraftArtifactCache)
+    def root = cache.cacheDirectory.get().asFile
+    if (new File(root, 'launcher_metadata.json').isFile() && new File(root, 'versions/26.3/metadata.json').isFile()) {
+        try {
+            start.offline = true
+            cache.cacheVersionManifest('26.3').get()
+        } finally {
+            start.offline = false
+        }
+    }
+}
+
+dependencies {
+    implementation "net.neoforged:neoforge:${neo_version}"
+    if (localPd.isFile()) {
+        logger.lifecycle("AxiomBreaker | ParticleDrawing: ${localPd}")
+        implementation files(localPd)
+    } else {
+        implementation("work.nekow:particledrawing-neoforge-26.3:${pd_version}") { transitive = false }
+    }
+    compileOnly 'org.jetbrains.kotlin:kotlin-stdlib:2.4.10'
+}
+
+// Only the opt-in development client compiles the old eclipse comparison renderer.
+if (providers.gradleProperty('legacyEclipse').isPresent()) {
+    sourceSets.main.kotlin.srcDir 'src/legacyEclipse/kotlin'
+}
+
+runs {
+    configureEach {
+        workingDirectory project.file("run/$name")
+        modSources { add('axiombreaker', project.sourceSets.main) }
+    }
+    client {
+        if (providers.gradleProperty('legacyEclipse').isPresent()) {
+            systemProperty 'axiombreaker.legacyEclipse', 'true'
+        }
+    }
+    server { argument '--nogui' }
+    gameTestServer { systemProperty 'neoforge.enabledGameTestNamespaces', 'axiombreaker' }
+}
+
+processResources {
+    def props = [version: project.version, pd_version: pd_version, neo_version: neo_version]
+    inputs.properties(props)
+    filesMatching('META-INF/neoforge.mods.toml') { expand(props) }
+}

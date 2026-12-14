@@ -1,0 +1,29 @@
+cue,cue_ms,file,trim_start_ms,offset_ms,timeline_ms,gain_db,clip_ms,reverse,speed,fade_in_ms,fade_out_ms,highpass_hz,lowpass_hz
+edict,0,01 Breath of glass.wav,470,0,0,-10.50,860,1,0.68,53,340,470,
+edict,0,02 Drawing inward.wav,279,0,0,-8.00,1520,0,0.39,160,440,,
+edict,0,03 Hollow water.wav,517,100,100,-7.00,1540,1,0.205,550,430,,740
+edict,0,04 Inverted dust.wav,0,104,104,-18.00,804,0,0.61,310,202,,
+horizon,700,05 Veil.wav,152,0,700,-7.00,2540,0,0.205,295,785,,1200
+horizon,700,06 High silk.wav,429,69,769,-12.00,2010,1,0.35,865,799,460,
+horizon,700,06b Fading veil.wav,487,50,750,-10.00,2300,1,0.409,259,912,185,1980
+horizon,700,07 Updraft.wav,420,52,752,-9.70,2430,0,0.146,693,632,,
+horizon,700,07b Halo fragments.wav,435,146,846,-14.00,2200,1,0.495,247,804,360,3200
+horizon,700,08 Shifting sands.wav,484,722,1422,-12.00,1750,1,0.42,529,522,160,
+gaze,2700,09 Suspended ocean.wav,532,0,2700,-6.00,2260,1,0.114,487,645,,950
+gaze,2700,10 Cold current.wav,496,48,2748,-10.80,2210,0,0.275,580,811,,
+gaze,2700,10b Lifted embers.wav,510,32,2732,-11.50,1880,1,0.28,367,731,137,1200
+gaze,2700,11 Unravelling.wav,240,505,3205,-13.30,1740,0,0.34,622,421,295,
+gaze,2700,12 Falling sky.wav,464,245,2945,-4.50,2060,0,0.236,679,157,,
+gaze,2700,13 All at once.wav,190,1070,3770,-12.50,1200,0,0.66,482,148,,
+sentence,5300,14 Paper edge.wav,355,0,5300,-8.50,911,1,0.53,33,391,,
+sentence,5300,15 Refraction.wav,393,0,5300,-8.00,1080,0,0.267,67,520,,
+sentence,5300,16 The fold.wav,261,118,5418,-6.40,885,0,0.626,350,166,,
+sentence,5300,17 Split cloud.wav,412,203,5503,-6.40,1590,1,0.282,689,500,,
+sentence,5300,18 Silver lining.wav,367,686,5986,-14.60,962,1,0.39,182,463,520,
+sentence,5300,19 Last breath.wav,324,1004,6304,-6.60,924,0,0.367,569,173,,
+silence,7400,20 Heaven falls.wav,432,0,7400,-4.85,2070,1,0.101,171,813,,
+silence,7400,21 Undertow.wav,165,0,7400,-6.65,1760,0,0.208,176,685,,
+silence,7400,22 Whiteout.wav,471,0,7400,-8.05,1880,1,0.405,51,876,,
+silence,7400,22b Fractured afterimage.wav,593,129,7529,-15.15,1710,1,0.455,272,692,330,2150
+silence,7400,23 Faint traces.wav,620,22,7422,-12.85,1710,1,0.623,257,862,640,
+silence,7400,24 Final verdict.wav,195,0,7400,0.65,1640,0,1.02,4,775,29,2750
