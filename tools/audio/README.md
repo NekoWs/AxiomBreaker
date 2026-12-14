@@ -4,9 +4,9 @@
 
 两门天律的声音取自本地 Stable Audio 3 Medium。选用的 30 条分轨保存在 [stable-audio](stable-audio/)，可以直接离线重混。安装 Python、NumPy、SciPy，并将带 libvorbis 的 FFmpeg 加入 PATH。在仓库根目录运行 `python tools/audio/mix_tianlu.py`。
 
-脚本将十个 48 kHz 单声道 Ogg Vorbis 写入 `src/main/resources/assets/axiombreaker/sounds/`，再解码并按施法时点叠加，在 `build/tianlu-audio/` 生成两段 9.6 秒的试听文件。归于无名对应 `Absolution.wav`，九重琉璃对应 `NinefoldGlass.wav`。试听只包含法术本身，游戏内还会按声源距离衰减。模组只打包最终 Ogg，运行时无需模型或混音工具。
+脚本将十段直达声写入 `src/main/resources/assets/axiombreaker/sounds/`，二十段反射声写入其下的 `vault/`，均为 48 kHz 单声道 Ogg Vorbis。脚本解码这些文件，按施法时点叠加，在 `build/tianlu-audio/` 生成两段 9.6 秒的立体声试听。归于无名对应 `Absolution.wav`，九重琉璃对应 `NinefoldGlass.wav`。试听模拟正对阵心时的左右声像。实际游戏由 OpenAL 根据玩家所在位置和朝向混音。模组运行时无需模型或混音工具。
 
-| 文件名 | 起点 | 时长 | 归于无名 | 九重琉璃（文件名前加 `glass_`） |
+| 文件名 | 起点 | 直达声时长 | 归于无名 | 九重琉璃（文件名前加 `glass_`） |
 | --- | ---: | ---: | --- | --- |
 | edict | 0.00 秒 | 1.72 秒 | 铜钟落下，金属泛音向外散开 | 碎晶起音，玻璃与拨弦向上滑奏 |
 | horizon | 0.70 秒 | 2.59 秒 | 低锣和风声托起暗日 | 冰裂声反放，星盘泛音升起 |
@@ -14,7 +14,13 @@
 | sentence | 5.30 秒 | 2.10 秒 | 横斩、折翼内爆、暗核卷吸，第 7.15 秒截断混响 | 斜切、九瓣合刺，九声短促玻璃共鸣叠进碎裂声 |
 | silence | 7.40 秒 | 2.16 秒 | 雷声与低鼓落地，远钟呼应起手 | 冲击波和晶片一起迸开，留下细碎铃音 |
 
-第 106 刻只触发一次 `sentence`。第 124 刻的第二击在该文件内偏移 0.90 秒，第 148 刻的终击独立触发。修改时可在 [mix_tianlu.py](mix_tianlu.py) 的 `absolution` 和 `ninefold` 中分别调节分轨。各轨按最响的 50 毫秒设置电平，负速率表示反放。两门法术共用同一组空间反射。
+第 106 刻只触发一次 `sentence`。第 124 刻的第二击在该文件内偏移 0.90 秒，第 148 刻的终击独立触发。修改时可在 [mix_tianlu.py](mix_tianlu.py) 的 `absolution` 和 `ninefold` 中分别调节分轨。各轨按最响的 50 毫秒设置电平，负速率表示反放。
+
+## 空间与方位
+
+[EdictAcoustics.kt](../../src/main/kotlin/work/nekow/axiombreaker/EdictAcoustics.kt) 在客户端收到每段天律主声后，沿听者到声源连线的垂直方向布置左右两个声源。五段分别向两侧展开 18、28、23、26、36 格。位置在该段起音时确定，此后固定在世界中。反射声沿用主声的玩家音量分类、音高和 128 格衰减距离，无需额外的服务端事件。
+
+`vault` 为左右两侧生成不同的早期反射与分频衰减。低鼓的起音留在阵心。归于无名的圣咏在横斩后继续回荡，暗核收紧时所有声部在第 7.15 秒一起静下来。九重琉璃的反射更早、更亮，旋转时的玻璃短音左右交替。两套终击的反射都在第 9.6 秒前收束。
 
 ## 素材来源
 

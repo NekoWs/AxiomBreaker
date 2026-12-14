@@ -117,5 +117,65 @@
         "preload": true
       }
     ]
+  },
+  "vault/edict_left": {
+    "sounds": [{ "name": "axiombreaker:vault/edict_left", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/edict_right": {
+    "sounds": [{ "name": "axiombreaker:vault/edict_right", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/horizon_left": {
+    "sounds": [{ "name": "axiombreaker:vault/horizon_left", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/horizon_right": {
+    "sounds": [{ "name": "axiombreaker:vault/horizon_right", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/gaze_left": {
+    "sounds": [{ "name": "axiombreaker:vault/gaze_left", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/gaze_right": {
+    "sounds": [{ "name": "axiombreaker:vault/gaze_right", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/sentence_left": {
+    "sounds": [{ "name": "axiombreaker:vault/sentence_left", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/sentence_right": {
+    "sounds": [{ "name": "axiombreaker:vault/sentence_right", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/silence_left": {
+    "sounds": [{ "name": "axiombreaker:vault/silence_left", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/silence_right": {
+    "sounds": [{ "name": "axiombreaker:vault/silence_right", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/glass_edict_left": {
+    "sounds": [{ "name": "axiombreaker:vault/glass_edict_left", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/glass_edict_right": {
+    "sounds": [{ "name": "axiombreaker:vault/glass_edict_right", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/glass_horizon_left": {
+    "sounds": [{ "name": "axiombreaker:vault/glass_horizon_left", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/glass_horizon_right": {
+    "sounds": [{ "name": "axiombreaker:vault/glass_horizon_right", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/glass_gaze_left": {
+    "sounds": [{ "name": "axiombreaker:vault/glass_gaze_left", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/glass_gaze_right": {
+    "sounds": [{ "name": "axiombreaker:vault/glass_gaze_right", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/glass_sentence_left": {
+    "sounds": [{ "name": "axiombreaker:vault/glass_sentence_left", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/glass_sentence_right": {
+    "sounds": [{ "name": "axiombreaker:vault/glass_sentence_right", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/glass_silence_left": {
+    "sounds": [{ "name": "axiombreaker:vault/glass_silence_left", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/glass_silence_right": {
+    "sounds": [{ "name": "axiombreaker:vault/glass_silence_right", "attenuation_distance": 128, "preload": true }]
   }
 }
