@@ -109,15 +109,15 @@ Gradle 默认直接加载同级工程的 `../ParticleDrawing/build/libs/particle
 - 开发客户端加 `-PlegacyEclipse` 会额外编译 `src/legacyEclipse`，仅将日蚀切回旧管线。默认构建不包含该目录。
 - `./gradlew.bat -I gradle/verifySpell.gradle runGameTestServer` 验证真实物品交互、冷却、控制、音效和伤害时序。
 - `./gradlew.bat build` 输出正式模组至 `build/libs/`。
-- `python tools/audio/mix_tianlu.py` 从本地 Stable Audio 3 Medium 生成的分轨重混两门天律，输出游戏音效和两段完整试听。依赖和分轨见[音效制作说明](tools/audio/README.md)。
+- `python tools/audio/mix_starfire_abyss.py` 重混焚星逆卷和深渊凝视，`python tools/audio/mix_tianlu.py` 重混两门天律。四门法术均使用本地 Stable Audio 3 Medium 分轨，输出游戏音效和立体声试听。依赖、分轨和试听路径见[音效制作说明](tools/audio/README.md)。
 
-「焚星逆卷」的五段 48 kHz 单声道 Ogg Vorbis 音效由[合成脚本](tools/audio/synthesize_starfire.py)生成，需要 NumPy、SciPy 和 FFmpeg。各段从第 0、110、204、274、328 刻播放。`starfire/StormScene.kt` 统一管理场景时钟和图层，`Upheaval.kt` 绘制地表与浮石，`Firestorm.kt` 绘制风柱和环流，`StormFront.kt` 绘制云层与空中对撞，`Supernova.kt` 负责星核、冲击波与回流。
+「焚星逆卷」的五段音效从第 0、110、204、274、328 刻播放。火焰和风声在两侧加速交替，三次对撞逐次加重。星核收紧后静默 0.25 秒，超新星和回流引发两次音爆。`starfire/StormScene.kt` 统一管理场景时钟和图层，`Upheaval.kt` 绘制地表与浮石，`Firestorm.kt` 绘制风柱和环流，`StormFront.kt` 绘制云层与空中对撞，`Supernova.kt` 负责星核、冲击波与回流。
 
-深渊凝视的三段 48 kHz 单声道 Ogg Vorbis 音效从第 0、100、244 刻播放。用 [合成脚本](tools/audio/synthesize_abyss.py) 可重新生成，需要 NumPy、SciPy 和 FFmpeg。`GazeScene.kt` 编排群瞳锁定、巨眼逼近与持续凝视，`InvertedSea.kt` 绘制云海和群瞳，`AbyssEye.kt` 绘制球面神经束、虹膜纤维与瞳孔，`DrownedVault.kt` 负责巨肋与悬石，`Undertide.kt` 计算水面反光，`GazeFog.kt` 绘制云层、环绕场地的雾和水面上的雾流。`RivenGround.kt` 绘制地表裂纹与卷起的碎屑，`Spirit.kt` 和 `SoulWake.kt` 绘制残影和碎裂。`Mire.kt` 为实体模型和触手提供同一条下沉轨迹，`GazeImpact.kt` 绘制泥沼、逆雨、触手与水纹。
+「深渊凝视」的三段音效从第 0、100、244 刻播放。十只副眼在两侧先后睁开，低吼跟随巨眼逼近。目标没入水下后，心跳逐渐加速，在裁决时中止。`GazeScene.kt` 编排群瞳锁定、巨眼逼近与持续凝视，`InvertedSea.kt` 绘制云海和群瞳，`AbyssEye.kt` 绘制球面神经束、虹膜纤维与瞳孔，`DrownedVault.kt` 负责巨肋与悬石，`Undertide.kt` 计算水面反光，`GazeFog.kt` 绘制云层、环绕场地的雾和水面上的雾流。`RivenGround.kt` 绘制地表裂纹与卷起的碎屑，`Spirit.kt` 和 `SoulWake.kt` 绘制残影和碎裂。`Mire.kt` 为实体模型和触手提供同一条下沉轨迹，`GazeImpact.kt` 绘制泥沼、逆雨、触手与水纹。
 
-两门天律分别在第 0、14、54、106、148 刻播放五段音效，普通版和像素版共用对应音效。客户端的 `EdictAcoustics.kt` 在每段主声源两侧各放置一个反射声源。三个声源都使用 48 kHz 单声道 Ogg Vorbis，随玩家转向和移动改变方位与响度。「归于无名」以铜钟、羽翼与无字圣咏起势，前两击在 `sentence.ogg` 内相隔 0.9 秒。暗核收紧后静默 0.25 秒，由 `silence.ogg` 的雷鸣和远钟收尾。
+两门天律分别在第 0、14、54、106、148 刻播放五段音效，普通版和像素版共用对应音效。四门法术共用客户端的 `EdictAcoustics.kt`，在每段主声源两侧各放置一个反射声源。三个声源都使用 48 kHz 单声道 Ogg Vorbis，随玩家转向和移动改变方位与响度。「归于无名」以铜钟、羽翼与无字圣咏起势，前两击在 `sentence.ogg` 内相隔 0.9 秒。暗核收紧后静默 0.25 秒，由 `silence.ogg` 的雷鸣和远钟收尾。
 
-「九重琉璃」的星盘、日蚀、超立方体、九瓣合刺、终击和粒子配方在 `glass/` 包内。对应音效使用 `glass_*.ogg`，第二击后的玻璃共鸣和回卷声一直延续到终击前。
+「九重琉璃」的星盘、日蚀、超立方体、九瓣合刺、终击和粒子配方在 `glass/` 包内。对应音效使用 `glass_*.ogg`，竖琴和晶体轻击起势，三次命中的低频逐次加重，第二击后的玻璃共鸣和回卷声一直延续到终击前。
 
 `SpellTiming.kt` 定义关键帧和冷却，`Verdict.kt` 在服务端结算攻击。`Manifestation.kt` 向附近客户端发送原点、朝向、抬升高度、施法起始刻和演出风格，`Stasis.kt` 同步牵引路径、禁锢位置和暂停状态，`Apparition.kt` 负责启动场景、夜空过渡、阵心补光和三次命中的地平线反光。`SpellScene.kt` 为每次施法创建一个 PD 播放实例，管理局部坐标、图层、预算和客户端地形快照。`SolarEclipse.kt` 绘制日蚀和流光，`EclipseMotion` 同步日冕与目标处的断层。
 

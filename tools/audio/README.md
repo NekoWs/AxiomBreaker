@@ -1,10 +1,33 @@
-# 天律 · 音效工程
+# Axiom Breaker 音效工程
 
 ## 当前游戏音效
 
-两门天律的声音取自本地 Stable Audio 3 Medium。选用的 30 条分轨保存在 [stable-audio](stable-audio/)，可以直接离线重混。安装 Python、NumPy、SciPy，并将带 libvorbis 的 FFmpeg 加入 PATH。在仓库根目录运行 `python tools/audio/mix_tianlu.py`。
+四门法术使用本地 Stable Audio 3 Medium 生成的 [68 条分轨](stable-audio/)。安装 Python、NumPy、SciPy，并将带 libvorbis 的 FFmpeg 加入 PATH。在仓库根目录运行以下两条命令即可离线重混。
 
-脚本将十段直达声写入 `src/main/resources/assets/axiombreaker/sounds/`，二十段反射声写入其下的 `vault/`，均为 48 kHz 单声道 Ogg Vorbis。脚本解码这些文件，按施法时点叠加，在 `build/tianlu-audio/` 生成两段 9.6 秒的立体声试听。归于无名对应 `Absolution.wav`，九重琉璃对应 `NinefoldGlass.wav`。试听模拟正对阵心时的左右声像。实际游戏由 OpenAL 根据玩家所在位置和朝向混音。模组运行时无需模型或混音工具。
+```sh
+python tools/audio/mix_starfire_abyss.py
+python tools/audio/mix_tianlu.py
+```
+
+脚本将 18 段直达声写入 `src/main/resources/assets/axiombreaker/sounds/`，36 段左右声部写入其下的 `vault/`，均为 48 kHz 单声道 Ogg Vorbis。模组运行时无需模型或混音工具。
+
+| 法术 | 立体声试听 | 时长 | 主声触发刻 |
+| --- | --- | ---: | --- |
+| 焚星逆卷 | `build/starfire-audio/Starfire.wav` | 19.4 秒 | 0、110、204、274、328 |
+| 深渊凝视 | `build/abyss-audio/Abyss.wav` | 19 秒 | 0、100、244 |
+| 归于无名 | `build/tianlu-audio/Absolution.wav` | 9.6 秒 | 0、14、54、106、148 |
+| 九重琉璃 | `build/tianlu-audio/NinefoldGlass.wav` | 9.6 秒 | 0、14、54、106、148 |
+
+[mixing.py](mixing.py) 按施法时刻叠加解码后的 Ogg，模拟正对阵心时的声像。监测总线用四倍过采样估算真峰值，检查静默区间与指定重击开始后 150 毫秒的平均能量。每层按自身最响的 50 毫秒设置电平，负速率表示反放。每段事件保留编排时的相对响度。游戏中的实际响度和方位取决于玩家位置、朝向和 OpenAL 设置。
+
+## 焚星逆卷与深渊凝视
+
+[mix_starfire_abyss.py](mix_starfire_abyss.py) 分别用 `starfire` 和 `abyss` 编排。段内时间从该段主声触发时算起。风柱、浪涌和泥沼的尾音会与下一段重叠。
+
+- 焚星逆卷从砂石、点火和余烬起势。风柱逐渐加快左右交替，雷云中的三次对撞在 7.2、8.6、9.8 秒落下。星核吸入声在 13.45 秒收住，静默 0.25 秒。13.7 秒超新星爆发后，气流在 14.85 秒倒卷。16.4 秒第二道冲击波引出更长的低频，落下的星屑与开场余烬呼应。
+- 深渊凝视的十次睁眼声对应 `InvertedSea.Watcher` 的出场刻和左右位置。4.4 至 5 秒所有声部静默。低吼随巨眼睁开，触手先收紧，再分两次下拽。水下能听见加速的双心音，16.7 秒裁决时心跳中止。18.25 秒最后一滴水落下。
+
+## 两门天律
 
 | 文件名 | 起点 | 直达声时长 | 归于无名 | 九重琉璃（文件名前加 `glass_`） |
 | --- | ---: | ---: | --- | --- |
@@ -14,13 +37,15 @@
 | sentence | 5.30 秒 | 2.10 秒 | 横斩、折翼内爆、暗核卷吸，第 7.15 秒截断混响 | 斜切、九瓣合刺，九声短促玻璃共鸣叠进碎裂声 |
 | silence | 7.40 秒 | 2.16 秒 | 雷声与低鼓落地，远钟呼应起手 | 冲击波和晶片一起迸开，留下细碎铃音 |
 
-第 106 刻只触发一次 `sentence`。第 124 刻的第二击在该文件内偏移 0.90 秒，第 148 刻的终击独立触发。修改时可在 [mix_tianlu.py](mix_tianlu.py) 的 `absolution` 和 `ninefold` 中分别调节分轨。各轨按最响的 50 毫秒设置电平，负速率表示反放。
+第 106 刻只触发一次 `sentence`。第 124 刻的第二击在该文件内偏移 0.90 秒，第 148 刻的终击独立触发。修改时可在 [mix_tianlu.py](mix_tianlu.py) 的 `absolution` 和 `ninefold` 中分别调节分轨。
+
+「九重琉璃」由竖琴滑奏和晶体轻击起势。斜切、合刺、终击分别叠加 126 → 62 Hz、109 → 51 Hz、94 → 41 Hz 的低频，依次加重。最后一击的玻璃碎响与金属共振向两侧散开。
 
 「归于无名」的三次命中各叠加一层下滑的低频与较轻的二次谐波。横斩由 96 Hz 落到 48 Hz，折翼由 85 Hz 落到 43 Hz，终击由 82 Hz 落到 35 Hz，尾音最长。脚本在 `render` 中调用 `impact_bass`，仅将这层声音混入阵心直达声，左右反射仍沿用原始分轨。
 
 ## 空间与方位
 
-[EdictAcoustics.kt](../../src/main/kotlin/work/nekow/axiombreaker/EdictAcoustics.kt) 在客户端收到每段天律主声后，沿听者到声源连线的垂直方向布置左右两个声源。五段分别向两侧展开 18、28、23、26、36 格。位置在该段起音时确定，此后固定在世界中。反射声沿用主声的玩家音量分类、音高和 128 格衰减距离，无需额外的服务端事件。
+[EdictAcoustics.kt](../../src/main/kotlin/work/nekow/axiombreaker/EdictAcoustics.kt) 在客户端收到每段主声后，沿听者到声源连线的垂直方向布置左右两个声源。焚星逆卷五段依次向两侧展开 21、34、20、32、41 格，深渊凝视三段为 28、24、31 格，两门天律五段为 18、28、23、26、36 格。位置在该段起音时确定，此后固定在世界中。反射声沿用主声的玩家音量分类、音高和 128 格衰减距离，无需额外的服务端事件。
 
 `vault` 为左右两侧生成不同的早期反射与分频衰减。低鼓的起音留在阵心。归于无名的圣咏在横斩后继续回荡，暗核收紧时所有声部在第 7.15 秒一起静下来。九重琉璃的反射更早、更亮，旋转时的玻璃短音左右交替。两套终击的反射都在第 9.6 秒前收束。
 
@@ -28,7 +53,7 @@
 
 ComfyUI 使用 `stable_audio_3_medium.safetensors` 与 `t5gemma_b_b_ul2.safetensors`，采样器为 LCM，调度器为 simple，8 步，CFG 为 1。每条 FLAC 的 `prompt` 标签保留了原始工作流，包括正向提示词、种子和生成秒数。用 `ffprobe -v error -show_entries format_tags=prompt -of json tools/audio/stable-audio/choir.flac` 可查看圣咏的生成参数。
 
-入选片段均从原始输出的开头截取，左右声道各乘 0.44 后相加，重采样至 48 kHz 并以 16 位 FLAC 保存。剪掉的尾部不参与混音。旧版归于无名仍可用 [synthesize_absolution.py](synthesize_absolution.py) 复听，旧版 WAV 和 Ogg 仅输出到 `build/absolution/audio/`。
+入选片段均从原始输出的开头截取，左右声道各乘 0.44 后相加，重采样至 48 kHz 并以 16 位 FLAC 保存。剪掉的尾部不参与混音。旧版合成脚本 [synthesize_absolution.py](synthesize_absolution.py)、[synthesize_starfire.py](synthesize_starfire.py)、[synthesize_abyss.py](synthesize_abyss.py) 仅将对照文件写入 `build/` 下各自的音频目录。
 
 ## 原版 Apex 工程
 

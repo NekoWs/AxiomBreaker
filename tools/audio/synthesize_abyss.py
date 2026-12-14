@@ -1,8 +1,4 @@
-"""Render the three Abyss cues from scratch with Python, NumPy, SciPy, and FFmpeg.
-
-Run python tools/audio/synthesize_abyss.py from any working directory.
-The argument-free render writes the game's OGGs and scratch WAVs under build/abyss-audio.
-"""
+"""Recreate the legacy abyss mix under build/abyss-audio for comparison."""
 
 from pathlib import Path
 import re
@@ -16,7 +12,6 @@ from scipy.signal import butter, sosfilt
 RATE = 48000
 TICK = 1 / 20
 ROOT = Path(__file__).resolve().parents[2]
-SOUNDS = ROOT / "src/main/resources/assets/axiombreaker/sounds"
 BUILD = ROOT / "build/abyss-audio"
 
 
@@ -264,7 +259,7 @@ def measure(path):
 
 def render(name, samples, target):
     scratch = BUILD / f"{name}.wav"
-    destination = SOUNDS / f"{name}.ogg"
+    destination = BUILD / f"{name}.ogg"
     wavfile.write(scratch, RATE, samples.astype(np.float32))
     loudness, _ = measure(scratch)
     gain = 10 ** ((target - loudness) / 20)

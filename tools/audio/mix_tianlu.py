@@ -1,18 +1,12 @@
 """Mix the two five-cue Tianlu performances from local Stable Audio 3 Medium takes."""
 
 from functools import cache
-from pathlib import Path
-import subprocess
 
 import numpy as np
-from scipy.io import wavfile
-from scipy.signal import butter, fftconvolve, resample_poly, sosfilt
+from scipy.signal import fftconvolve
 
+from mixing import RATE, ROOT, SOUNDS, band, fade, frames, impact_bass, layer, monitor, publish
 
-RATE = 48000
-ROOT = Path(__file__).resolve().parents[2]
-TAKES = Path(__file__).with_name("stable-audio")
-SOUNDS = ROOT / "src/main/resources/assets/axiombreaker/sounds"
 BUILD = ROOT / "build/tianlu-audio"
 # Verdict starts one sound at CUT. FOLD is a second transient inside that file.
 CUES = {
@@ -27,54 +21,6 @@ HUSH = (143 - CUES["sentence"][0]) / 20
 # Return lengths include the decay beyond the direct sound. The first
 # three overlap the next cue, but none can spill into the five-tick hush.
 RETURNS = {"edict": 3.45, "horizon": 4.05, "gaze": 3.72, "sentence": 2.10, "silence": 2.20}
-
-
-def frames(seconds):
-    return round(RATE * seconds)
-
-
-def decode(path):
-    raw = subprocess.check_output([
-        "ffmpeg", "-nostdin", "-loglevel", "error", "-i", str(path),
-        "-ac", "1", "-ar", str(RATE), "-f", "f32le", "-",
-    ])
-    return np.frombuffer(raw, dtype="<f4").astype(float)
-
-
-@cache
-def source(name):
-    return decode(TAKES / (name + ".flac"))
-
-
-def band(x, low, high):
-    return sosfilt(butter(2, [low, high], "bandpass", fs=RATE, output="sos"), x)
-
-
-def fade(x, attack, release):
-    for end, seconds in ((x, attack), (x[::-1], release)):
-        n = min(len(x), frames(seconds))
-        end[:n] *= np.sin(np.linspace(0, np.pi / 2, n)) ** 2
-
-
-def layer(bus, name, at, db, *, trim=0, speed=1, length=None, fade_in=.004, fade_out=.08,
-          low=32, high=16000):
-    """Trim before varispeed. Negative speed reverses the excerpt. Times are in seconds."""
-    take = source(name)[frames(trim):]
-    start = frames(at)
-    size = min(len(bus) - start, frames(length) if length is not None else len(bus))
-    take = take[:round(size * abs(speed))]
-    if speed < 0:
-        take = take[::-1]
-    x = resample_poly(take, 1000, round(abs(speed) * 1000))[:size]
-    x = band(x, low, high)
-    fade(x, fade_in, fade_out)
-    # Level by the loudest 50 ms, so a single ice click cannot bury the whole layer.
-    power = np.cumsum(np.r_[0., x * x])
-    window = min(len(x), frames(.05))
-    rms = np.sqrt(np.max(power[window:] - power[:-window]) / window)
-    if not np.isfinite(rms) or rms < 1e-7:
-        raise ValueError(f"Empty or invalid audio in {name} at {trim}s")
-    bus[start:start + len(x)] += x * (10 ** (db / 20) / rms)
 
 
 @cache
@@ -113,15 +59,19 @@ def reflection(dry, key, glass, side):
     # even while the late reflections are blending together.
     if glass:
         if key == "edict":
-            layer(reflected, "prism", (.12, .29)[side], -34, speed=(.89, 1.34)[side])
+            layer(reflected, "prism", (.12, .29)[side], -38, speed=(.89, 1.34)[side])
         elif key == "gaze":
             for i in range(side, 8, 2):
                 layer(reflected, "ring", facet_time(i) + .16, -36 + .65 * i,
                       trim=.126, speed=(.436, .55, .655, .873)[i % 4], length=.51, fade_out=.29)
         elif key == "sentence":
-            layer(reflected, "shards", (.088, .26)[side], -28, speed=(.83, .54)[side])
+            layer(reflected, "shards", (.088, .26)[side], -32, speed=(.83, .54)[side])
+            layer(reflected, "fracture", FOLD + (.06, .16)[side], -32,
+                  trim=.84, speed=(1.1, .74)[side], fade_out=.44)
         elif key == "silence":
             layer(reflected, "glints", (.51, .82)[side], -33, speed=(.87, 1.31)[side], fade_out=.6)
+            layer(reflected, "diamond", (.26, .47)[side], -35, trim=.13,
+                  speed=(.56, .84)[side], fade_out=.75)
     elif key == "gaze":
         layer(reflected, "soprano", (.14, .245)[side], -30, speed=(.996, 1.004)[side],
               low=310, high=4800, fade_in=.57, fade_out=1.23)
@@ -180,74 +130,50 @@ def absolution(cues):
 
 def ninefold(cues):
     seal, sky, cube, hits, end = cues.values()
-    layer(seal, "prism", .01, -26, trim=.042, speed=.67, fade_out=.66)
-    layer(seal, "shards", 0, -27, speed=.72)
-    layer(seal, "harp", 0, -25, trim=.098, speed=1.18, fade_out=.84)
-    layer(seal, "drum", 0, -21, speed=1.56, high=550)
-    layer(seal, "feather", 0, -26, trim=.27, speed=.77, fade_in=.018, low=98)
-    layer(sky, "vault", 0, -25, speed=1.126, fade_in=.34, fade_out=.8)
-    layer(sky, "eclipse", 0, -22, speed=.92, fade_in=.42, fade_out=.73)
-    layer(sky, "ice", .10, -35, speed=-.71, fade_in=.22, fade_out=.53)
-    layer(sky, "gale", 0, -31, trim=.65, speed=1.21, fade_in=.38, fade_out=.71)
+    layer(seal, "diamond", 0, -31, trim=.13, speed=.76, fade_out=.59)
+    layer(seal, "psaltery", .025, -26, trim=.14, speed=1.08, fade_out=.61)
+    layer(seal, "drum", 0, -28, speed=1.5, high=530)
+    layer(seal, "prism", .19, -34, trim=.08, speed=.58, fade_out=.66)
+    layer(sky, "vault", 0, -29, speed=1.126, fade_in=.34, fade_out=.8)
+    layer(sky, "eclipse", 0, -27, speed=.92, fade_in=.84, fade_out=.73)
+    layer(sky, "ice", .10, -34, speed=-.71, fade_in=.22, fade_out=.53)
+    layer(sky, "chimefall", .03, -35, speed=-.89, fade_in=.51, fade_out=.87)
 
     layer(cube, "glints", .006, -32, speed=.66, high=7600, fade_out=.53)
-    layer(cube, "bowed", 0, -26, trim=.60, speed=.96, fade_in=.46, fade_out=.42)
+    layer(cube, "bowed", 0, -28, trim=.60, speed=.96, fade_in=.46, fade_out=.42)
     # The facets spin faster as their two projected planes close up.
     for i in range(8):
         at = facet_time(i)
-        layer(cube, "lattice", at, -39 + .55 * i, speed=.53 + .105 * i, trim=.27 * i,
+        layer(cube, "lattice", at, -40 + 1.16 * i, speed=.53 + .105 * i, trim=.27 * i,
               length=.48 - .03 * i, fade_in=.08, fade_out=.09, high=4500)
         layer(cube, "feather", at, -33 + .65 * i, speed=1.13 + .18 * i, trim=.24,
               length=.51 - .03 * i, fade_in=.07, fade_out=.09, high=2000)
     layer(cube, "harp", .13, -25, trim=.12, speed=-1.04, length=2.24, fade_out=.165)
-    layer(cube, "eclipse", 0, -23, speed=-1.21, fade_in=.18, fade_out=.31)
-    layer(cube, "vortex", .28, -21, trim=.31, speed=.904, length=2.25, fade_out=.14)
+    layer(cube, "eclipse", 0, -25, speed=-1.21, fade_in=.61, fade_out=.31)
+    layer(cube, "vortex", .28, -23, trim=.31, speed=.904, length=2.25, fade_in=1.37, fade_out=.14)
     layer(cube, "shards", 1.85, -27, speed=-1.14, length=.60, fade_out=.052)
 
-    layer(hits, "cut", 0, -21, trim=.085, speed=1.21, high=9100)
-    layer(hits, "shards", 0, -22, speed=.58, length=.89, fade_out=.22)
-    layer(hits, "drum", 0, -17, trim=.024, speed=1.43, high=1200)
-    layer(hits, "gong", 0, -25, speed=1.56, length=.84, fade_out=.54, high=1200)
+    layer(hits, "cut", 0, -22, trim=.085, speed=1.21, high=9100)
+    layer(hits, "laserice", 0, -23, speed=.77, length=.89, fade_out=.31)
+    layer(hits, "drum", 0, -21, trim=.024, speed=1.43, high=1200)
+    layer(hits, "prismatic", .015, -30, speed=1.42, length=.78, fade_out=.38)
     layer(hits, "prism", .16, -30, trim=.09, speed=-1.54, length=.73, fade_out=.05)
-    layer(hits, "sweep", FOLD - .39, -20, trim=.054, speed=1.19)
+    layer(hits, "sweep", FOLD - .39, -23, trim=.054, speed=1.19)
     layer(hits, "crash", FOLD, -18, trim=.088, speed=1.14, fade_out=.38, high=8800)
-    layer(hits, "drum", FOLD, -16, trim=.029, speed=1.19, fade_out=.33)
+    layer(hits, "drum", FOLD, -17, trim=.029, speed=1.19, fade_out=.33)
+    layer(hits, "fracture", FOLD, -24, trim=.86, speed=.75, fade_out=.55)
     for i, speed in enumerate((.436, .55, .655, .873, .98, .655, .55, .873, 1.31)):
         layer(hits, "ring", FOLD + i * .013, -35 - i * .5, trim=.126, speed=speed, fade_out=.48)
-    layer(hits, "vortex", 1.23, -23, trim=.78, speed=1.86, length=.84, fade_out=.065)
-    layer(hits, "bloom", 1.19, -28, trim=.08, speed=-1.37, length=.86, fade_out=.094)
+    layer(hits, "vortex", 1.23, -26, trim=.78, speed=1.86, length=.84, fade_out=.13)
+    layer(hits, "bloom", 1.19, -31, trim=.08, speed=-1.37, length=.86, fade_out=.19)
 
-    layer(end, "drum", 0, -13, trim=.03, speed=1.015)
-    layer(end, "crack", 0, -22, speed=.51)
-    layer(end, "crash", 0, -19, trim=.086, speed=.73, fade_out=1.22, high=10200)
+    layer(end, "cataclysm", 0, -14, trim=.081, speed=1.08)
+    layer(end, "crack", 0, -24, speed=.51)
+    layer(end, "chandelier", 0, -19, speed=.71, fade_out=.81, high=10200)
     layer(end, "pressure", 0, -18, speed=1.22, fade_out=1.14, high=2100)
     layer(end, "flare", .038, -29, speed=.63, fade_out=1.51, high=7400)
-    layer(end, "bloom", .065, -24, speed=.67, fade_out=1.15)
+    layer(end, "chimefall", .065, -28, speed=1.17, fade_out=1.15)
     layer(end, "glints", .74, -34, speed=1.115, fade_out=.69, high=7600)
-
-
-def impact_bass(direct, at, duration, start_hz, end_hz, level):
-    """A falling resonance under the transient, with a quieter second harmonic."""
-    t = np.arange(frames(duration)) / RATE
-    # Integrate an exponential pitch drop so the tail settles at end_hz.
-    decay = duration * .105
-    phase = 2 * np.pi * (end_hz * t + (start_hz - end_hz) * decay * (1 - np.exp(-t / decay)))
-    pulse = (np.sin(phase) + .22 * np.sin(2 * phase)) * np.exp(-3.4 * t / duration)
-    fade(pulse, .012, duration * .31)
-    direct[frames(at):frames(at) + len(pulse)] += level * pulse
-
-
-def encode(name, mix):
-    path = SOUNDS / (name + ".ogg")
-    subprocess.run([
-        "ffmpeg", "-nostdin", "-loglevel", "error", "-y",
-        "-f", "f32le", "-ar", str(RATE), "-ac", "1", "-i", "-",
-        "-c:a", "libvorbis", "-q:a", "8", "-fflags", "+bitexact", str(path),
-    ], input=mix.astype("<f4").tobytes(), check=True)
-    decoded = decode(path)
-    if abs(len(decoded) - len(mix)) > 256 or not np.any(decoded):
-        raise ValueError(f"Unexpected Vorbis output for {path.name}")
-    return decoded
 
 
 def render(prefix, arrange, name, drive):
@@ -256,6 +182,12 @@ def render(prefix, arrange, name, drive):
     preview = np.zeros((frames(9.6), 2))
     for key, dry in cues.items():
         direct = band(dry, 29, 17000)
+        if arrange is ninefold:
+            if key == "sentence":
+                impact_bass(direct, 0, .48, 126, 62, .24)
+                impact_bass(direct, FOLD, .68, 109, 51, .34)
+            elif key == "silence":
+                impact_bass(direct, 0, 1.19, 94, 41, .42)
         if arrange is absolution and key in ("sentence", "silence"):
             # Keep the low end in the direct source, out of the lateral returns.
             if key == "sentence":
@@ -273,27 +205,11 @@ def render(prefix, arrange, name, drive):
         if key == "sentence" and arrange is absolution:
             fade(mix[:frames(HUSH)], 0, .051)
             mix[frames(HUSH):] = 0
-        # Front-facing stereo monitor. In game OpenAL pans all three mono sources.
-        start = frames(CUES[key][0] / 20)
-        direct = encode(prefix + key, mix)
-        preview[start:start + len(direct)] += direct[:, None]
-        for side, suffix in enumerate(("left", "right")):
-            tail = reflection(dry, key, arrange is ninefold, side)
-            wet = encode(f"vault/{prefix}{key}_{suffix}", .77 * np.tanh(drive * tail / .77))
-            preview[start:start + len(wet), side] += 1.24 * wet
-            preview[start:start + len(wet), 1 - side] += .10 * wet
-    peak = np.max(np.abs(preview))
-    if not np.isfinite(peak) or peak >= 1:
-        raise ValueError(f"Invalid peak for {name}: {peak}")
-    if np.array_equal(preview[:, 0], preview[:, 1]):
-        raise ValueError(f"Missing stereo separation for {name}")
-    if arrange is absolution:
-        # Allow for the Vorbis window at the cut, then check both channels.
-        quiet = preview[frames(7.17):frames(7.39)]
-        if np.max(np.abs(quiet)) > .001:
-            raise ValueError("Reflections extend into the hush before the final strike")
-    print(f"{name}: {len(preview) / RATE:.2f} s, {20 * np.log10(peak):.1f} dBFS peak")
-    wavfile.write(BUILD / (name + ".wav"), RATE, np.rint(preview * 32767).astype("<i2"))
+        tails = [reflection(dry, key, arrange is ninefold, side) for side in range(2)]
+        publish(preview, prefix + key, CUES[key][0], mix,
+                [.77 * np.tanh(drive * tail / .77) for tail in tails])
+    monitor(BUILD / (name + ".wav"), preview, strikes=(106, 124, 148) if arrange is ninefold else (124, 148),
+            hush=(7.15, 7.4) if arrange is absolution else None)
 
 
 if __name__ == "__main__":

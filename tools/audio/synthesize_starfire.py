@@ -1,8 +1,4 @@
-"""Synthesize the five Starfire cues using Python, NumPy, SciPy and FFmpeg.
-
-Run python tools/audio/synthesize_starfire.py from any directory. The OGGs
-go to the game's asset directory and the full timeline goes to build/starfire-audio.
-"""
+"""Recreate the legacy starfire mix under build/starfire-audio for comparison."""
 
 from pathlib import Path
 import re
@@ -16,7 +12,6 @@ from scipy.signal import butter, sosfilt
 RATE = 48000
 TICKS_PER_SECOND = 20
 ROOT = Path(__file__).resolve().parents[2]
-SOUNDS = ROOT / "src/main/resources/assets/axiombreaker/sounds"
 BUILD = ROOT / "build/starfire-audio"
 
 
@@ -276,7 +271,7 @@ def main():
     for name, synth, seed, target in cues:
         samples = sosfilt(low_cut, synth(np.random.default_rng(seed)))
         scratch = BUILD / f"starfire_{name}.wav"
-        destination = SOUNDS / f"starfire_{name}.ogg"
+        destination = BUILD / f"starfire_{name}.ogg"
         wavfile.write(scratch, RATE, samples.astype(np.float32))
         raw_loudness, _ = measure(scratch)
         gain = 10 ** ((target - raw_loudness) / 20)

@@ -177,5 +177,53 @@
   },
   "vault/glass_silence_right": {
     "sounds": [{ "name": "axiombreaker:vault/glass_silence_right", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/starfire_uplift_left": {
+    "sounds": [{ "name": "axiombreaker:vault/starfire_uplift_left", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/starfire_uplift_right": {
+    "sounds": [{ "name": "axiombreaker:vault/starfire_uplift_right", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/starfire_tempest_left": {
+    "sounds": [{ "name": "axiombreaker:vault/starfire_tempest_left", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/starfire_tempest_right": {
+    "sounds": [{ "name": "axiombreaker:vault/starfire_tempest_right", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/starfire_collapse_left": {
+    "sounds": [{ "name": "axiombreaker:vault/starfire_collapse_left", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/starfire_collapse_right": {
+    "sounds": [{ "name": "axiombreaker:vault/starfire_collapse_right", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/starfire_nova_left": {
+    "sounds": [{ "name": "axiombreaker:vault/starfire_nova_left", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/starfire_nova_right": {
+    "sounds": [{ "name": "axiombreaker:vault/starfire_nova_right", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/starfire_echo_left": {
+    "sounds": [{ "name": "axiombreaker:vault/starfire_echo_left", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/starfire_echo_right": {
+    "sounds": [{ "name": "axiombreaker:vault/starfire_echo_right", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/abyss_whispers_left": {
+    "sounds": [{ "name": "axiombreaker:vault/abyss_whispers_left", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/abyss_whispers_right": {
+    "sounds": [{ "name": "axiombreaker:vault/abyss_whispers_right", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/abyss_approach_left": {
+    "sounds": [{ "name": "axiombreaker:vault/abyss_approach_left", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/abyss_approach_right": {
+    "sounds": [{ "name": "axiombreaker:vault/abyss_approach_right", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/abyss_rend_left": {
+    "sounds": [{ "name": "axiombreaker:vault/abyss_rend_left", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/abyss_rend_right": {
+    "sounds": [{ "name": "axiombreaker:vault/abyss_rend_right", "attenuation_distance": 128, "preload": true }]
   }
 }
