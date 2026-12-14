@@ -143,8 +143,8 @@ internal class Omens private constructor(private val pixel: Boolean) : EdictOmen
     private val cutSparks = layer(if (pixel) 35 else 53, 13, glow(), listOf(ivory, gold, ivory), mapOf(
         "line" to "29*u-14.5",
         "recoil" to "progress*(2-progress)",
-        "dx" to "line+recoil*(2+6*u)",
-        "dy" to "${sin(EclipseMotion.CUT_ANGLE)}*line+recoil*(0.9+2.1*sin(i*3.59))-0.95*progress*progress",
+        "dx" to "line-recoil*(3+6*u)",
+        "dy" to "${EclipseMotion.CUT_ANGLE}*dx+recoil*(1-2*(i%2))*(1.9+1.4*sin(i*3.59))-0.95*progress*progress",
         "dz" to "0.22+recoil*(0.6+2.8*cos(i*5.57))",
     ), local + mapOf(
         "scale" to size("0.18+0.12*(1-u)", "0.63+0.45*(1-u)"),

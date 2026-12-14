@@ -104,7 +104,10 @@ internal class CanvasMesh(
     override val crowded: Boolean,
     val eye: EffectVec,
     val glass: Boolean,
+    opacity: Double = 1.0,
 ) : SpellMesh, EclipseLight {
+    private val alpha = (255 * opacity).toInt().coerceIn(0, 255)
+    private fun argb(rgb: Int) = tintWithAlpha(rgb, alpha)
     private val grainPitch = field.pitch(glass)
     private var face = 0
     private val shed = pixelSamples && (field == Field.IRIS || field == Field.SKY)
@@ -121,8 +124,8 @@ internal class CanvasMesh(
 
     override fun panel(first: Vec3, second: Vec3, third: Vec3, fourth: Vec3, tint: Int, end: Int) {
         val grains = pixelSamples && field != Field.ECLIPSE
-        val front = tintWithAlpha(if (grains) contrast(tint) else tint)
-        val back = tintWithAlpha(if (grains) contrast(end) else end)
+        val front = argb(if (grains) contrast(tint) else tint)
+        val back = argb(if (grains) contrast(end) else end)
         canvas.quad(first.effectVec(), second.effectVec(), third.effectVec(), fourth.effectVec(), front, front, back, back)
         // PD owns the projection grid. Bind stray sparks to the moving facets instead of rasterizing twice.
         if (shed && ++face % 13 == 0) {
@@ -143,15 +146,15 @@ internal class CanvasMesh(
         val pitch = grainPitch * spacing
         canvas.pathPoints(ProceduralPath.polyline(points, closed = true), pitch, 640, 1.0,
             { t -> pitch * (.43 + .08 * sin(6 * Math.PI * t - age * .23)) * kotlin.math.sqrt(scale) },
-            { t -> tintWithAlpha(blend(color, highlight, .5 + .5 * cos(6 * Math.PI * t))) })
+            { t -> argb(blend(color, highlight, .5 + .5 * cos(6 * Math.PI * t))) })
     }
 
     fun line(a: Vec3, b: Vec3, width: Double, tint: Int, tip: Double = width, end: Int = tint) {
-        canvas.line(a.effectVec(), b.effectVec(), width, tintWithAlpha(tint), tip, tintWithAlpha(end))
+        canvas.line(a.effectVec(), b.effectVec(), width, argb(tint), tip, argb(end))
     }
 
     fun grain(x: Double, y: Double, z: Double, size: Double, color: Int) {
-        if (size >= .028) canvas.point(x, y, z, size, tintWithAlpha(color))
+        if (size >= .028) canvas.point(x, y, z, size, argb(color))
     }
 
     override fun block(center: Vec3, size: Double, angle: Double, dark: Int, lit: Int) {
@@ -165,9 +168,9 @@ internal class CanvasMesh(
         }
         if (size < .018) return
         if (size > .17 && !crowded) return super.block(center, size, angle, dark, lit)
-        canvas.point(center.x, center.y, center.z, size * 1.52, tintWithAlpha(dark))
+        canvas.point(center.x, center.y, center.z, size * 1.52, argb(dark))
         canvas.point(center.x + cos(angle) * size * .73, center.y + size * (.64 + .31 * sin(angle)),
-            center.z, size * .74, tintWithAlpha(lit))
+            center.z, size * .74, argb(lit))
     }
 
     private fun contrast(tint: Int): Int {
@@ -181,7 +184,7 @@ internal class CanvasMesh(
 
     override fun grain(point: Vec3, size: Double, color: Int) {
         val diameter = if (pixelSamples) size * 1.58 * kotlin.math.sqrt(spacing) else size
-        canvas.point(point.x, point.y, point.z, diameter, tintWithAlpha(color))
+        canvas.point(point.x, point.y, point.z, diameter, argb(color))
     }
 
     override fun glow(a: Vec3, b: Vec3, c: Vec3, d: Vec3, tint: Int, from: Double, to: Double) {

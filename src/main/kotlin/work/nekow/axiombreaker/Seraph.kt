@@ -14,7 +14,6 @@ internal class Seraph(private val mesh: CanvasMesh, private val m: EclipseMotion
     private val draw = ease((m.fold + 11) / 6) * (1 - m.clasp)
     private val crush = m.clasp
     private val left = 1 - m.consume
-    private val shadow = ease((m.cut + 1) / 8)
     private val detail = !mesh.crowded && !mesh.pixelSamples
 
     fun render() {
@@ -34,10 +33,7 @@ internal class Seraph(private val mesh: CanvasMesh, private val m: EclipseMotion
                 val delay = (1 - u) * .8 + .23 * wing
                 val lash = ease((m.fold + 5 - delay) / 3.4)
                 val angle = .042 * sin(time * .12 + wing * .75 - 2 * u) +
-                    (1 - fan) * (.95 - wing * .78) + (.24 - .19 * wing) * (lift + draw) -
-                    (.23 - .18 * wing) * m.recoil
-                val c = cos(angle)
-                val s = sin(angle)
+                    (1 - fan) * (.95 - wing * .78) + (.24 - .19 * wing) * (lift + draw)
                 val y = when (wing) {
                     0 -> 1.12 + 7.4 * u + 1.76 * sin(PI * u)
                     1 -> .30 + 2.25 * u + .64 * sin(PI * u)
@@ -57,22 +53,29 @@ internal class Seraph(private val mesh: CanvasMesh, private val m: EclipseMotion
                 val depth = 1.64 + wing * .76 + 2.83 * sin(PI * u) - 2.2 * u
                 val liftTip = .49 * sin(time * .19 - 4.1 * u + wing)
                 val span = scale * (.19 + .81 * fan) * left
-                val lunge = 1 + .16 * m.recoil - .14 * draw
                 val skew = .23 * sin(i * 53.6 + wing)
                 val strength = fan * scale * left
                 val breadth = when (wing) { 0 -> 1.08; 1 -> .93; else -> .82 } *
                     (1.08 - .48 * u) * strength * (if (mesh.crowded) 1.48 else 1.0)
                 for (side in -1..1 step 2) {
+                    // The sweep reaches the far shoulder last. The primaries
+                    // carry that impulse outwards before the fans fold back.
+                    val lag = .39 * (1 - side) + .62 * u + .16 * wing
+                    val kick = m.recoilAfter(lag)
+                    val tilt = angle - (.23 - .18 * wing) * kick
+                    val c = cos(tilt)
+                    val s = sin(tilt)
+                    val lunge = 1 + .16 * kick - .14 * draw
                     // A swept elbow gives the shoulders volume from a side view.
                     // During the clasp the elbow stays out as the tips overtake it.
                     fun pose(px: Double, py: Double, pz: Double, reach: Double): Vec3 {
                         val dx = px * c - py * s
                         val dy = px * s + py * c
-                        val recoil = m.recoil * (if (wing == 0) 1 else -1)
+                        val recoil = kick * (if (wing == 0) 1 else -1)
                         val shunt = recoil * 2.23 + (if (wing == 0) .86 else -.86) * draw
                         val ax = dx * lunge + side * shunt
                         val ay = dy + .74 * recoil + .79 * lift * u
-                        val az = pz - 4.1 * m.recoil * reach * (1 - wing * .7)
+                        val az = pz - 4.1 * kick * reach * (1 - wing * .7)
                         val inward = lash * reach
                         val bend = PI * (.69 * u + wing * .56)
                         return Vec3(
@@ -86,7 +89,7 @@ internal class Seraph(private val mesh: CanvasMesh, private val m: EclipseMotion
                     val elbow = pose(.47 * x + .53 * endX + 1.24, .5 * (y + endY) - 1.2 + .33 * wing,
                         depth - 2.55 + .87 * cos(PI * u), .28)
                     val heat = .5 + .5 * sin(u * 13 - .19 * time + wing)
-                    feather(root, elbow, tip, breadth, heat, side, wing, i)
+                    feather(root, elbow, tip, breadth, heat, side, wing, i, m.cut - lag)
                     if (mesh.crowded || fan < .1) continue
                     val inner = root.scale(.71).add(.0, .27 * strength, -.96 * strength)
                     val cover = root.lerp(tip, .39 + .08 * skew).add(.0, .0, -1.18 * strength)
@@ -100,20 +103,23 @@ internal class Seraph(private val mesh: CanvasMesh, private val m: EclipseMotion
         }
     }
 
-    private fun feather(root: Vec3, elbow: Vec3, tip: Vec3, width: Double, heat: Double, side: Int, wing: Int, index: Int) {
+    private fun feather(root: Vec3, elbow: Vec3, tip: Vec3, width: Double, heat: Double, side: Int,
+                        wing: Int, index: Int, elapsed: Double) {
         val steps = if (mesh.crowded) 4 else 6
         val profile = root.subtract(tip)
         val normal = Vec3(profile.y, -profile.x, .0).normalize().scale(width * side)
-        val smoke = (shadow * (.43 + .19 * wing) + crush * .39).coerceIn(.0, 1.0)
-        val ash = blend(0x553136, 0x0c0912, smoke)
-        val pearl = blend(blend(0xffdf9b, PEARL, heat), 0x421c1a, smoke)
+        val ivory = blend(0xffdf9b, PEARL, heat)
         val middle = blend(0xc27739, 0xfde3b9, heat * .71)
-        val ember = blend(GOLD, 0xff611f, shadow)
         var a = root
         var b = root
         var mid = root
         repeat(steps) { j ->
             val v = (j + 1.0) / steps
+            val burn = ease((elapsed + 1 - 4.6 * v) / 3.4)
+            val smoke = (burn * (.56 + .16 * wing) + crush * .39).coerceAtMost(1.0)
+            val ash = blend(0x553136, 0x0c0912, smoke)
+            val pearl = blend(ivory, 0x421c1a, smoke)
+            val ember = blend(blend(GOLD, 0xcb421c, burn), PEARL, 4 * burn * (1 - burn))
             val belly = sin(PI * v).pow(.73)
             val p = root.lerp(elbow, v).lerp(elbow.lerp(tip, v), v)
             val edge = p.add(normal.scale(belly * (.85 - .29 * v)))
@@ -124,7 +130,7 @@ internal class Seraph(private val mesh: CanvasMesh, private val m: EclipseMotion
             mesh.panel(a, edge, ridge, mid, lower, upper)
             mesh.panel(mid, ridge, back, b, upper, blend(ash, ember, .22 + .62 * v))
             if (detail || index % 2 == 0) {
-                mesh.line(a, edge, .087 * width, if (j < 2) ember else PEARL, .068 * width, ember)
+                mesh.line(a, edge, .087 * width, if (j < 2) ember else pearl, .068 * width, ember)
             }
             if (detail && j > 1 && j < steps - 1) {
                 val barb = b.lerp(back, .75)

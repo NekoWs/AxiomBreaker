@@ -15,7 +15,7 @@ import kotlin.math.*
  */
 internal class PixelCloud(
     pose: PoseStack.Pose, private val buffer: VertexConsumer, facing: Quaternionf,
-    age: Double
+    age: Double, private val alpha: Int
 ) : SpellMesh {
     override val pixelSamples: Boolean get() = true
     private val matrix = pose.pose()
@@ -168,7 +168,7 @@ internal class PixelCloud(
     }
 
     private fun vertex(x: Float, y: Float, z: Float, color: Int) {
-        buffer.addVertex(x, y, z).setColor(color or -0x1000000).setUv(.5f, .5f)
+        buffer.addVertex(x, y, z).setColor(color or (alpha shl 24)).setUv(.5f, .5f)
             .setOverlay(OverlayTexture.NO_OVERLAY).setLight(15728880).setNormal(0f, 1f, 0f)
     }
 

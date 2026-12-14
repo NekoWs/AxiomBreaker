@@ -78,8 +78,8 @@ internal class Rupture(private val mesh: CanvasMesh) {
         val hit = m.cutHit
         val split = ease((m.cut + .6) / 5) * fade
         val reach = m.sweep * fade
-        val lead = m.cutFront * fade
-        val end = m.cutTail * fade
+        val lead = m.cutFront
+        val end = m.cutTail
         fun along(x: Double, dy: Double, z: Double) = point(x, x * EclipseMotion.CUT_ANGLE + dy, z)
         val charge = ease((m.cut + 7) / 4) * (1 - ease((m.cut + 2) / 2))
         if (charge > .0) {
@@ -88,6 +88,11 @@ internal class Rupture(private val mesh: CanvasMesh) {
             mesh.line(a, along(lead, -3.9 * charge, -.66), .23 * scale * charge, WHITE, .0, GOLD)
         }
         if (reach <= .001) return
+        // The pixel grid preserves hairlines even at sub-pixel widths. Cool
+        // the trace to embers so it cannot flash white again as it closes.
+        val heat = if (mesh.pixelSamples) ease(fade * 1.75) else 1.0
+        val white = blend(BLACK, WHITE, heat)
+        val gold = blend(BLACK, GOLD, heat)
         val n = if (mesh.crowded) 32 else 60
         // As the cut develops, what was a line becomes a hole with two
         // independently torn edges. The black interior outlasts the glare.
@@ -99,24 +104,24 @@ internal class Rupture(private val mesh: CanvasMesh) {
                 val u = i.toDouble() / n
                 val x = lead + (end - lead) * u
                 val belly = sin(PI * u).pow(.64)
-                val noise = sin(i * 27.23 + side) * .31 + sin(i * 7.65) * .13
+                val noise = sin(x * 2.19 + side) * .31 + sin(x * 7.65) * .13
                 val depth = (1.12 * hit + (2.13 + noise) * split) * belly
                 val p = along(x, .0, plane(x))
                 val q = along(x, side * depth, plane(x) + depth * .23)
                 mesh.panel(last, p, q, edge, BLACK, 0x240f17)
-                mesh.line(edge, q, scale * (.24 * hit + .14 * split), GOLD, .07 * scale * reach, WHITE)
+                mesh.line(edge, q, scale * (.24 * hit + .14 * split), gold, .07 * scale * reach, white)
                 if (i % 2 == 0) {
                     val spark = along(x - 4.8 * split, side * depth * (1.4 + noise), plane(x) + noise * 3)
-                    mesh.line(spark, spark.add(4.6 * scale * reach, .14, .0), .108 * scale * reach, WHITE, .0, GOLD)
+                    mesh.line(spark, spark.add(4.6 * scale * reach, .14, .0), .108 * scale * reach, white, .0, gold)
                 }
                 last = p
                 edge = q
             }
         }
-        val middle = along((end + lead) / 2, .0, -.72)
+        val shoulder = along(lead + (end - lead) * (.12 + .38 * m.sweep), .0, -.72)
         val w = (.18 * reach + .86 * hit) * scale
-        mesh.line(middle, along(lead, .0, -.72), w, WHITE, .0, GOLD)
-        mesh.line(middle, along(end, .0, -.72), w, WHITE, .0, GOLD)
+        mesh.line(along(lead, .0, -.72), shoulder, .0, white, w, white)
+        mesh.line(shoulder, along(end, .0, -.72), w, white, .0, gold)
         if (hit > .0) for (i in 0..15) {
             val a = i * 2.39996
             val p = along(lead, .0, -.72)

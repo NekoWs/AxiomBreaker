@@ -33,7 +33,7 @@ internal object LegacyEclipse {
         .withLocation(Identifier.fromNamespaceAndPath("axiombreaker", "pipeline/pearl"))
         .withShaderDefine("NO_OVERLAY")
         .withShaderDefine("NO_CARDINAL_LIGHTING")
-        .withColorTargetState(ColorTargetState.DEFAULT)
+        .withColorTargetState(ColorTargetState(BlendFunction.TRANSLUCENT))
         .withCull(false)
         .build()
     // Light falls off to zero at the edge of the corona. Keep depth testing
@@ -70,6 +70,8 @@ internal object LegacyEclipse {
         for ((origin, playback) in scenes) {
             val age = playback.age + state.worldPartialTicks
             val sun = origin.rite.eclipse(age) ?: continue
+            val alpha = (255 * sun.opacity).toInt()
+            if (alpha == 0) continue
             val relative = origin.center.subtract(state.cameraRenderState.pos)
             val poses = event.poseStack
             poses.pushPose()
@@ -79,8 +81,8 @@ internal object LegacyEclipse {
             poses.rotate(Axis.XP.rotation(-.37f))
             val facing = if (origin.pixel) org.joml.Quaternionf(state.cameraRenderState.orientation) else null
             event.submitNodeCollector.submitCustomGeometry(poses, ivory) { pose, buffer ->
-                if (facing == null) sun.render(StoneMesh(pose, buffer))
-                else PixelCloud(pose, buffer, facing, age).apply {
+                if (facing == null) sun.render(StoneMesh(pose, buffer, alpha))
+                else PixelCloud(pose, buffer, facing, age, alpha).apply {
                     sun.render(this)
                     flush()
                 }
@@ -97,9 +99,10 @@ internal object LegacyEclipse {
 
 private class StoneMesh(
     private val pose: PoseStack.Pose,
-    private val buffer: VertexConsumer
+    private val buffer: VertexConsumer,
+    private val opacity: Int = 255,
 ) : SpellMesh, EclipseLight {
-    private fun point(vertex: Vec3, color: Int, across: Float, vertical: Float, alpha: Int = 255) {
+    private fun point(vertex: Vec3, color: Int, across: Float, vertical: Float, alpha: Int = opacity) {
         buffer.addVertex(pose, vertex.x.toFloat(), vertex.y.toFloat(), vertex.z.toFloat())
             .setColor(color or (alpha shl 24)).setUv(across, vertical).setOverlay(OverlayTexture.NO_OVERLAY)
             .setLight(15728880).setNormal(0f, 1f, 0f)

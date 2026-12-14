@@ -39,6 +39,55 @@ import kotlin.math.floor
 
 @EventBusSubscriber(modid = "axiombreaker")
 object SpellCheck {
+    private class SunShadow : SpellMesh {
+        val centers = mutableListOf<Vec3>()
+        val spans = mutableListOf<Double>()
+
+        override fun panel(first: Vec3, second: Vec3, third: Vec3, fourth: Vec3, tint: Int, end: Int) {
+            centers.add(first.add(second).add(third).add(fourth).scale(.25))
+            spans.add(first.distanceToSqr(third))
+            spans.add(second.distanceToSqr(fourth))
+        }
+
+        fun bank(side: Int): Vec3 {
+            val half = centers.size / 2
+            val start = if (side > 0) 0 else half
+            return centers.subList(start, start + half).reduce(Vec3::add).scale(1.0 / half)
+        }
+    }
+
+    private fun checkSkyCut() {
+        fun motion(offset: Double) = EclipseMotion(SpellTiming.CUT + offset)
+        val sweep = (-23..7).map { motion(it * .25).skyFront }
+        check(sweep.first() > SolarEclipse.RADIUS && sweep.last() < -SolarEclipse.RADIUS)
+        check(sweep.zipWithNext().all { (a, b) -> a > b })
+        check(motion(-2.0).skyFront == .0 && motion(-.5).separation == .0)
+
+        // Sample the actual shadow mesh. Both banks must keep moving while
+        // fading, and neither diagonal of any fragment may contract.
+        fun shadow(age: Double) = SunShadow().also { SolarEclipse(age).shadow(it) }
+        val intact = shadow(SpellTiming.CUT - 1.0)
+        check(intact.spans.isNotEmpty())
+        var last = intact
+        var opacity = 1.0
+        for (step in 0 until 2 * (SpellTiming.FOLD - SpellTiming.CUT)) {
+            val age = SpellTiming.CUT + step * .5
+            val current = shadow(age)
+            check(current.spans.size == intact.spans.size)
+            check(current.spans.indices.all { abs(current.spans[it] - intact.spans[it]) < 1e-6 })
+            for (side in -1..1 step 2) {
+                val shift = current.bank(side).subtract(last.bank(side))
+                check(shift.x * side > .0 && shift.y * side > .0) { "Eclipse reversed at $age" }
+            }
+            val alpha = SolarEclipse(age).opacity
+            check(alpha > .0 && alpha <= opacity)
+            if (age > SpellTiming.CUT + 5) check(alpha < opacity)
+            opacity = alpha
+            last = current
+        }
+        check(opacity < .01 && Rite.DECREE.eclipse(SpellTiming.FOLD.toDouble()) == null)
+    }
+
     @JvmStatic @SubscribeEvent
     fun register(event: RegisterGameTestsEvent) {
         val name = Identifier.fromNamespaceAndPath("axiombreaker", "edict")
@@ -47,6 +96,7 @@ object SpellCheck {
         val data = TestData(environment, Identifier.withDefaultNamespace("empty"), timeout, 0, true)
         event.registerTest(name, object : FunctionGameTestInstance(ResourceKey.create(Registries.TEST_FUNCTION, name), data) {
             override fun run(helper: GameTestHelper) {
+                checkSkyCut()
                 val first = EclipseMotion(SpellTiming.CUT.toDouble())
                 val second = EclipseMotion(SpellTiming.FOLD.toDouble())
                 val last = EclipseMotion(SpellTiming.CLOSE.toDouble())

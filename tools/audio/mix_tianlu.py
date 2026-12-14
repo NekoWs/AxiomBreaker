@@ -226,6 +226,17 @@ def ninefold(cues):
     layer(end, "glints", .74, -34, speed=1.115, fade_out=.69, high=7600)
 
 
+def impact_bass(direct, at, duration, start_hz, end_hz, level):
+    """A falling resonance under the transient, with a quieter second harmonic."""
+    t = np.arange(frames(duration)) / RATE
+    # Integrate an exponential pitch drop so the tail settles at end_hz.
+    decay = duration * .105
+    phase = 2 * np.pi * (end_hz * t + (start_hz - end_hz) * decay * (1 - np.exp(-t / decay)))
+    pulse = (np.sin(phase) + .22 * np.sin(2 * phase)) * np.exp(-3.4 * t / duration)
+    fade(pulse, .012, duration * .31)
+    direct[frames(at):frames(at) + len(pulse)] += level * pulse
+
+
 def encode(name, mix):
     path = SOUNDS / (name + ".ogg")
     subprocess.run([
@@ -246,6 +257,12 @@ def render(prefix, arrange, name, drive):
     for key, dry in cues.items():
         direct = band(dry, 29, 17000)
         if arrange is absolution and key in ("sentence", "silence"):
+            # Keep the low end in the direct source, out of the lateral returns.
+            if key == "sentence":
+                impact_bass(direct, 0, .74, 96, 48, .32)
+                impact_bass(direct, FOLD, .59, 85, 43, .29)
+            else:
+                impact_bass(direct, 0, 1.45, 82, 35, .28)
             # Keep the fold and the downbeat ahead of the first strong returns.
             start = frames(FOLD) if key == "sentence" else 0
             attack = np.ones(frames(.11))

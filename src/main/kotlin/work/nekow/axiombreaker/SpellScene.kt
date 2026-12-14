@@ -152,14 +152,15 @@ internal class EdictFrames(
         val crowded = count >= 3
         fun ProceduralFrame.paint(
             id: String, field: Field, priority: ProceduralPriority, ratio: Double = .71,
-            jitter: Double = .054, pass: ProceduralStyle = solid, draw: (CanvasMesh) -> Unit
+            jitter: Double = .054, pass: ProceduralStyle = solid, opacity: Double = 1.0, draw: (CanvasMesh) -> Unit
         ) {
-            val style = if (!origin.pixel || field == Field.SEAL) pass else {
+            val base = if (opacity < 1.0) fading else pass
+            val style = if (!origin.pixel || field == Field.SEAL) base else {
                 val plane = if (field == Field.WAVE) ProceduralGridPlane.LOCAL_XZ else ProceduralGridPlane.VIEW
-                ProceduralStyle(grid = ProceduralGrid(field.pitch(glass) * spacing, ratio, plane, jitter))
+                base.copy(grid = ProceduralGrid(field.pitch(glass) * spacing, ratio, plane, jitter))
             }
             val eye = cameraLocal
-            layer(id, style, priority) { draw(CanvasMesh(it, origin.pixel, field, age, spacing, crowded, eye, glass)) }
+            layer(id, style, priority) { draw(CanvasMesh(it, origin.pixel, field, age, spacing, crowded, eye, glass, opacity)) }
         }
 
         if (age < SpellTiming.CLOSE) {
@@ -215,10 +216,10 @@ internal class EdictFrames(
             if (includeEclipse) {
                 val sun = origin.rite.eclipse(age) ?: return@local
                 if (origin.pixel) {
-                    vault.paint("shadow", Field.ECLIPSE, BODY, 1.16, .0, draw = sun::shadow)
-                    vault.paint("rim", Field.ECLIPSE, OUTLINE, .76, .025, draw = sun::rim)
+                    vault.paint("shadow", Field.ECLIPSE, BODY, 1.16, .0, opacity = sun.opacity, draw = sun::shadow)
+                    vault.paint("rim", Field.ECLIPSE, OUTLINE, .76, .025, opacity = sun.opacity, draw = sun::rim)
                 } else {
-                    vault.paint("body", Field.ECLIPSE, BODY, draw = sun::render)
+                    vault.paint("body", Field.ECLIPSE, BODY, opacity = sun.opacity, draw = sun::render)
                     vault.paint("corona", Field.ECLIPSE, DETAIL, pass = glow, draw = sun::light)
                 }
             }
@@ -227,6 +228,7 @@ internal class EdictFrames(
 
     private companion object {
         private val solid = ProceduralStyle()
+        private val fading = ProceduralStyle(pass = ProceduralPass.ALPHA)
         private val glow = ProceduralStyle(pass = ProceduralPass.ADDITIVE)
         private val unit = EffectVec(1.0, 1.0, 1.0)
         private val vertical = EffectVec(1.0, Manifestation.VERTICAL_SCALE, 1.0)
