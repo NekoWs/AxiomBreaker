@@ -233,8 +233,8 @@ internal class Rupture(private val mesh: CanvasMesh) {
         val burst = ease((fold + 2) / 4) * (1 - ease((fold - 3) / 10))
         val size = viewScale * ease((cut - 2) / 5) * motion.remaining
         if (size <= .001) return
-        val contact = maxOf(0.0, 1 - ease(abs(fold - 4) / 1.85), 1 - ease(abs(fold - 8) / 1.85))
-        val radius = size * (2.35 + .63 * burst - 1.36 * motion.thrust - 1.14 * contact - .98 * ease((fold - 10) / 5))
+        val contact = maxOf(PrismMotion.passImpulse(motion.age), PrismMotion.shearImpulse(motion.age))
+        val radius = size * (2.35 + .63 * burst - 1.36 * motion.thrust - .79 * contact - .98 * ease((fold - 10) / 5))
         val facets = 1 - ease((fold + 6) / 7)
         val invert = ease((fold - 10) / 9)
         val spin = .11 * cut + .87 * motion.roll + 1.42 * invert
@@ -261,13 +261,13 @@ internal class Rupture(private val mesh: CanvasMesh) {
                 // Broken rings cross the night face at different rates. They peel away
                 // with the inversion, leaving a negative six-point star behind.
                 for (ring in 0..1) {
-                    if ((i + ring * 9) % 24 < 6) continue
+                    if (fold > 11 || (i + ring * 9) % 24 < 6) continue
                     val offset = (if (ring == 0) spin else -spin) * .71
                     val r = radius * (.51 + .27 * ring + .14 * sin(a * 3 + spin)) * (1 + invert * 1.61)
                     val z = face * radius * (.78 - .21 * ring)
                     val x = point(a + offset, r, z)
                     val y = point(b + offset, r, z)
-                    val w = (.021 + ring * .012) * size
+                    val w = (.021 + ring * .012) * size * (1 - ease((fold - 8) / 3))
                     mesh.stroke(x, y, w, tint, w, WHITE)
                     if ((i + 9 * ring) % 24 == 13) spark(x, .28 * size, tint)
                 }

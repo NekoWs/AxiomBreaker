@@ -55,16 +55,17 @@ internal class Descent(private val mesh: CanvasMesh) {
                 mesh.glow(p, p, edge, b, 0xff9438, .72 * m.cutHit)
             }
             flare(p, 5.2, 3.3, GOLD, .82 * m.cutHit)
-        } else if (m.fold in -2.0..17.5) {
-            val beat = when { m.fold < 2 -> 0; m.fold < 6 -> 1; m.fold < 12 -> 2; else -> 3 }
-            val t = m.fold - if (beat == 3) 15.0 else beat * 4.0
-            val hit = ease((t + .72) / .72) * (1 - ease((t - .42) / 1.57))
-            if (hit <= .0) return
-            val tint = when (beat) { 0 -> GOLD; 1 -> ICE; 2 -> 0xb281ff; else -> WHITE }
-            val p = focus.add(.0, .0, -3.05 * scale)
-            flare(p, if (beat == 1) 3.2 else 7.4, if (beat == 1) 8.0 else 3.1, tint, .52 * hit)
-            flare(p, 2.8, 2.2, WHITE, .94 * hit)
-        } else if (m.descent > .0) {
+        }
+        if (age in 121.0..146.0) {
+            val p = focus.add(.0, .0, -2.45 * scale)
+            for (i in 0..8) {
+                val hit = PrismMotion.impulse(age, PrismMotion.hitAt(i), 1.02)
+                if (hit > .0) flare(p, 3.1, 2.1, PrismMotion.tintAt(i), .58 * hit)
+            }
+            val closing = PrismMotion.shearImpulse(age)
+            if (closing > .0) flare(p, 4.1, 3.8, WHITE, .82 * closing)
+        }
+        if (m.descent > .0) {
             val sun = source(skyY)
             val floor = ground.above(Vec3.ZERO)
             val width = Vec3(3.1 * scale, .0, .0)

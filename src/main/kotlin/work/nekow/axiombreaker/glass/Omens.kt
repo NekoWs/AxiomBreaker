@@ -189,15 +189,21 @@ internal class Omens private constructor(private val pixel: Boolean) : EdictOmen
         "scale" to scale("0.27+0.17*cos(i*11.71)", 2.1), "color.a" to "min(1,age/3)*min(1,(24-age)/8)"
     ))
 
-    // Hold back the spiral until the nine blades return. The entry cuts have
-    // their own directional wakes and need a clear background.
-    private val arc = layer(dust(if (pixel) 198 else 324, white, azure, gold, Color.ofInt(193, 132, 255)), 24, sparks(1), mapOf(
-        "t" to "max(0,age-13)", "bite" to "min(1,t/2.4)", "spin" to "max(0,t-2.4)",
-        "phase" to "i*2.39996-(1-1.82*(1-abs(i%3-1)))*spin*spin*(0.232-0.012*spin)",
-        "r" to "(8+5*u)*(1-bite)+(2+4*u)*bite*(1-0.075*spin)",
-        "dx" to "r*cos(phase)", "dy" to "0.76*r*sin(phase)", "dz" to "2.2*sin(i*0.63+0.53*spin)"
+    private fun byShear(value: (Shear) -> Double) = Shear.entries.joinToString("+") {
+        "${value(it)}*max(0,1-abs(beat-${it.ordinal}))"
+    }
+
+    // Three short sprays of dust at the closing seams, without a ribbon trail.
+    private val splinters = layer(dust(if (pixel) 96 else 156, white, azure, gold, Color.ofInt(193, 132, 255)),
+        SpellTiming.CLOSE - SpellTiming.FOLD, tint(.16f, .54f), mapOf(
+        "beat" to "i%3",
+        "start" to byShear { it.hit - SpellTiming.FOLD },
+        "t" to "min(1,max(0,(age-start)/3.8))",
+        "fan" to byShear { it.angle + Math.PI / 2 }, "phase" to "fan+0.42*sin(2.62*i)",
+        "r" to "(1-2*(i%2))*(1.2+u*9.6)*(1-(1-t)*(1-t))",
+        "dx" to "r*cos(phase)", "dy" to "r*sin(phase)-1.3*t*t", "dz" to "r*0.37*sin(i*0.63)"
     ), local + mapOf(
-        "scale" to scale("0.21+0.13*sin(i*3.26)", 1.7), "color.a" to "min(1,t/1.5)*min(1,(24-age)/3)"
+        "scale" to scale("0.22+0.11*sin(i*3.26)", 1.7), "color.a" to "min(1,6*t)*(1-t)"
     ))
 
     private val lastLight = layer(dust(58, white, azure, ivory), 35, tint(.89f, .39f, true), mapOf(
@@ -251,7 +257,7 @@ internal class Omens private constructor(private val pixel: Boolean) : EdictOmen
     }
 
     override fun unwrite(level: ServerLevel, scene: Manifestation) = play(level, scene.focus, seams.orient(scene.forward))
-    override fun invert(level: ServerLevel, scene: Manifestation) = play(level, scene.focus, arc.orient(scene.forward))
+    override fun invert(level: ServerLevel, scene: Manifestation) = play(level, scene.focus, splinters.orient(scene.forward))
 
     override fun collapse(level: ServerLevel, scene: Manifestation, scale: Double) {
         play(level, scene.focus, lastLight, corona.orient(scene.forward))

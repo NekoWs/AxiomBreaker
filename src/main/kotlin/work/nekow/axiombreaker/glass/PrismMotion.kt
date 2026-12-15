@@ -6,6 +6,26 @@ import work.nekow.axiombreaker.SpellTiming
 import work.nekow.axiombreaker.ease
 import kotlin.math.*
 
+/** Client facets and the server's dust recipe share each contact and spray direction. */
+internal enum class Shear(val hit: Double, val angle: Double, val pane: Int,
+                          private val lead: Double, private val recoil: Double, private val recovery: Double = 1.0) {
+    DIAGONAL(137.6, .58, 0, 2.45, 2.38),
+    UPRIGHT(141.0, -.38, 7, 2.35, 1.79),
+    CLAMP(143.7, 1.45, 4, 1.85, 2.58, .16);
+
+    // Accelerate to a hard stop. The final bite stays loaded until the facets break free.
+    fun stroke(age: Double): Double {
+        val t = age - hit
+        return if (t < 0) (1 + t / lead).coerceAtLeast(.0).pow(2)
+        else 1 - recovery * ease((t - .52) / recoil)
+    }
+
+    fun drawBack(age: Double): Double {
+        val t = age - hit + lead
+        return ease((t + 1.5) / 1.5) * (1 - ease(t / 1.25))
+    }
+}
+
 /** One material coordinate system from the first reflection through impact.
  * Points are in unscaled stage space, relative to the ground target. */
 internal class PrismMotion(val age: Double, val focus: Double, viewScale: Double) {
@@ -16,47 +36,47 @@ internal class PrismMotion(val age: Double, val focus: Double, viewScale: Double
     val scale = viewScale + (1 - viewScale) * ease((age - 132) / 6)
     private val draw = ease((age - 107) / 8)
     private val lock = ease((age - 88) / 17)
-    private val converge = ease((age - 136.8) / 2.6)
-    private val crush = ease((age - 140) / 7)
-    private val spinTime = (age - 139.4).coerceIn(.0, 8.6)
-    // Accelerate into a turn and a half. Keep angular velocity through release.
-    val spin = -(spinTime * spinTime * (.232 - .012 * spinTime))
-    private val spread = ease((age - 139.4) / 3.6)
+    private val diagonal = Shear.DIAGONAL.stroke(age)
+    private val upright = Shear.UPRIGHT.stroke(age)
+    private val clamp = Shear.CLAMP.stroke(age)
+    private val release = (age - 146.8).coerceIn(.0, 1.2).pow(2)
 
     inner class Petal(val index: Int) {
-        val group = index % 3
-        val elapsed = age - hitAt(group)
-        val tint = when (group) { 0 -> 0xffc979; 1 -> 0x99efff; else -> 0xd2a5ff }
+        private val entry = lanes[index]
+        val elapsed = age - entry.hit
+        val tint = tintAt(index)
         val open = ease((age - 55 - (index * 4 % 9) * 1.57) / 12)
         val angle = opticalAngle + index * 2 * PI / 9 + .45 * sin(index * 4.71 + m.fold * .29)
-        val crack = age - 138 - group * .22
+        private val firstBite = entry.cut.hit
+        val crack = (age - firstBite) * 10.0 / (SpellTiming.CLOSE - firstBite)
         val power = open * (.63 + .37 * draw)
-        private val entry = lanes[index]
-        private val settle = ease((elapsed - 3.0) / 1.85)
-        private val align = ease((age - 135) / 4.4)
-        // The ice trio shears against the six outer blades. Spread its three
-        // overhead entry lanes into a balanced triangle only after the bite.
-        val orbit = if (group == 1) -.82 * spin + (index / 3 - 1) * spread * 4 * PI / 9 else spin
-        private val axisTilt = (.31 * sin(spin * .7) + if (group == 1) -.82 else .32) * converge
+        private val settle = ease((elapsed - 3) / 1.45)
+        // Each pane clears the target before it turns. It can start bracing
+        // while the next pane is still passing through on a different lane.
+        private val brace = ease((elapsed - 4.45) / 2.45)
+        private val cut = when (entry.cut) {
+            Shear.DIAGONAL -> diagonal
+            Shear.UPRIGHT -> upright
+            Shear.CLAMP -> .0
+        }
+        private val bite = max(cut, clamp)
         private val azimuth = entry.angle + (1 - lock) * (.49 * (1 - open) + .075 * sin(age * .13 + index)) +
-            align * (entry.slot * PI * 2 / 9 - entry.angle) + orbit
-        private val depth = entry.depth * (1 - align) + align * (group - 1) * .48
+            brace * (entry.returnAngle - entry.angle + entry.hand * (.14 * (1 - bite) - .16 * clamp))
+        private val depth = entry.depth * (1 - brace) + entry.pitch * brace
         private val ca = cos(azimuth)
         private val sa = sin(azimuth)
-        private val ct = cos(axisTilt)
-        private val st = sin(axisTilt)
-        private fun inclined(x: Double, y: Double, z: Double) = Vec3(x, y * ct - z * st, z * ct + y * st)
-        private val radial = inclined(ca, sa, depth).normalize()
-        private val tangent = inclined(-sa, ca, .0)
+        private val radial = Vec3(ca, sa, depth).normalize()
+        private val tangent = Vec3(-sa, ca, .0)
         private val normal = radial.cross(tangent)
         private val flip = PI * settle * if (index % 2 == 0) 1 else -1
         val axis = radial.scale(cos(flip)).add(tangent.scale(sin(flip)))
         private val lateral = tangent.scale(cos(flip)).subtract(radial.scale(sin(flip)))
-        private val bank = .64 * sin(index * 2.71) + 2.42 * (draw - 1) + 1.12 * settle +
-            (.24 * sin(angle) * (1 - lock)) - .87 * align - .13 * orbit
+        // Keep the broad refracting face toward the caster as the edges cross.
+        private val bank = (.64 - .32 * settle) * sin(index * 2.71) + 2.42 * (draw - 1) +
+            .24 * sin(angle) * (1 - lock) + .26 * sin(PI * settle) + entry.hand * (.22 - .48 * bite) * brace
         val edge = lateral.scale(cos(bank)).add(normal.scale(sin(bank)))
         private val ridge = axis.cross(edge)
-        private val length = (7.65 + .58 * cos(index * 4.6)) * open * (1 + .36 * converge - .48 * crush)
+        private val length = (7.65 + .58 * cos(index * 4.6)) * open * (1 + .33 * brace)
         private val ready = 9.25 + .82 * sin(2.3 * index)
         // Signed distance along a fixed attack line. The edge stalls at the
         // captive, then the entire blade clears the opposite side before it turns.
@@ -66,9 +86,13 @@ internal class PrismMotion(val age: Double, val focus: Double, viewScale: Double
             elapsed < .65 -> -.19 * ease(elapsed / .65)
             else -> -.19 - (EXIT + length - .19) * ease((elapsed - .65) / 2.35)
         }
-        private val midpoint = (signed + length * .5) * (1 - converge) +
-            (1.36 + 1.36 * crush - .79 * (age - 146.8).coerceIn(.0, 1.2).pow(2) - length * .5) * converge
-        private val pivot = radial.scale(midpoint).add(tangent.scale(.76 * converge * (1 - .68 * crush)))
+        // The tangent changes sign across an opposing pair. Sliding past zero
+        // carries both edges through the seam and out on opposite sides.
+        private val thrust = if (entry.cut == Shear.CLAMP) 9.0 * clamp else max(7.25 * cut, 5.7 * clamp)
+        private val reach = -3.45 - entry.cut.drawBack(age) + thrust - 1.04 * release
+        private val gap = entry.hand * (2.52 - 3.68 * bite + .37 * clamp + .38 * release)
+        private val midpoint = (signed + length * .5) * (1 - brace) + (reach - length * .5) * brace
+        private val pivot = radial.scale(midpoint).add(tangent.scale(gap * brace))
         private fun stage(v: Vec3) = center.add(scale * v.x, scale * v.y * .76, scale * v.z)
         val tip = stage(pivot.subtract(axis.scale(length * .5)))
         val tail = stage(pivot.add(axis.scale(length * .5)))
@@ -81,8 +105,8 @@ internal class PrismMotion(val age: Double, val focus: Double, viewScale: Double
         fun at(t: Double, side: Double): Vec3 {
             // Long straight leading edge, a raised spine and clipped shoulders.
             val shoulder = if (t < .72) t / .72 else (1 - t) / .28
-            val width = open * (1.40 - .33 * converge) * shoulder * (.84 + .16 * sin(PI * t))
-            val across = width * (side + .13 * sin(PI * t) - .62 * converge * (1 - t))
+            val width = open * (1.40 + .24 * brace) * shoulder * (.84 + .16 * sin(PI * t))
+            val across = width * (side + .13 * sin(PI * t) - .36 * brace * (1 - t))
             val relief = width * (.36 * (1 - abs(side)) + .18 * side * (t - .5))
             return stage(pivot.add(axis.scale((t - .5) * length)).add(edge.scale(across)).add(ridge.scale(relief)))
         }
@@ -98,18 +122,35 @@ internal class PrismMotion(val age: Double, val focus: Double, viewScale: Double
     }
 
     companion object {
-        fun hitAt(group: Int) = SpellTiming.FOLD + 4 * group
         private const val EXIT = 6.6
-        // Slots run around the final cage. Each triplet occupies a different
-        // attack plane until the return, including a nearly axial violet cut.
-        private class Lane(degrees: Double, val depth: Double, val slot: Int) {
+        // Passes alternate across the target independently of the glass tint.
+        // Opposing panes share a handedness and shear in parallel planes.
+        private class Lane(val hit: Double, degrees: Double, val depth: Double,
+                           returning: Double, val pitch: Double, val hand: Int, val cut: Shear) {
             val angle = Math.toRadians(degrees)
+            val returnAngle = Math.toRadians(returning)
         }
         private val lanes = arrayOf(
-            Lane(152.0, -.32, 4), Lane(66.0, .34, 1), Lane(-22.0, -.93, -1),
-            Lane(24.0, .28, 0), Lane(91.0, -.43, 2), Lane(-84.0, 1.36, -2),
-            Lane(-161.0, .56, -4), Lane(116.0, .13, 3), Lane(-114.0, -.37, -3)
+            Lane(121.00,  152.0,  -.32,  156.0, -.18, -1, Shear.DIAGONAL),
+            Lane(130.08,   66.0,   .34,   55.0,  .17, -1, Shear.UPRIGHT),
+            Lane(122.55,  -22.0,  -.93,  -24.0,  .18, -1, Shear.DIAGONAL),
+            Lane(125.37,   24.0,   .28,   24.0,  .18,  1, Shear.DIAGONAL),
+            Lane(124.00,   91.0,  -.43,   90.0, -.46,  0, Shear.CLAMP),
+            Lane(127.85,  -84.0,  1.36,  -55.0,  .17,  1, Shear.UPRIGHT),
+            Lane(129.00, -161.0,   .56, -156.0, -.18,  1, Shear.DIAGONAL),
+            Lane(126.65,  116.0,   .13,  125.0, -.17,  1, Shear.UPRIGHT),
+            Lane(131.10, -114.0,  -.37, -125.0, -.17, -1, Shear.UPRIGHT)
         )
+        fun tintAt(index: Int) = when (index % 3) { 0 -> 0xffc979; 1 -> 0x99efff; else -> 0xd2a5ff }
+        val lastPass = lanes.maxOf { it.hit }
+        fun hitAt(index: Int) = lanes[index].hit
+        fun impulse(age: Double, hit: Double, duration: Double): Double {
+            val t = age - hit
+            return ease((t + .28) / .28) * (1 - ease(t / duration))
+        }
+        fun shearImpulse(age: Double) = Shear.entries.maxOf { impulse(age, it.hit, 1.65) }
+        fun passImpulse(age: Double) = lanes.maxOf { impulse(age, it.hit, 1.02) }
+
         const val STEPS = 9
         const val LAST = 187
         private const val SAMPLE = .05

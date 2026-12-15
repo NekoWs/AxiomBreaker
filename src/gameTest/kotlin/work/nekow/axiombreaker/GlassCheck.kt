@@ -120,33 +120,66 @@ object GlassCheck {
     private fun checkBlades() {
         val focus = Vec3(.0, 12.4, .0)
         fun frame(age: Double) = PrismMotion(age, focus.y, 1.0)
+        val passes = (0..8).map(PrismMotion::hitAt).sorted()
+        check(passes == listOf(121.0, 122.55, 124.0, 125.37, 126.65, 127.85, 129.0, 130.08, 131.1))
         for (i in 0..8) {
             fun blade(age: Double) = frame(age).Petal(i)
-            val held = blade(118.0)
+            val held = blade(115.0)
             val direction = held.tip.subtract(focus).normalize()
             fun along(p: Vec3) = p.subtract(focus).dot(direction)
-            check(held.tip == blade(121.0).tip && held.tail == blade(121.0).tail)
+            check(held.tip == blade(118.0).tip && held.tail == blade(118.0).tail)
             check(along(held.tail) > along(held.tip) && along(held.tip) > along(blade(105.0).tip))
-            val impact = 124.0 + i % 3 * 4
+            val impact = PrismMotion.hitAt(i)
             check(along(blade(impact - 1).tip) > 4.0)
             check(blade(impact).tip.distanceTo(focus) < 1e-8)
             check(blade(impact + .6).tip.distanceTo(focus) < .2)
             check(along(blade(impact + 2).tip) < -5)
             val exit = blade(impact + 3)
             check(along(exit.tip) < along(exit.tail) && along(exit.tail) < -4)
-            val turned = blade(136.85)
+            val turned = blade(impact + 4.45)
             check(along(turned.tail) < along(turned.tip) && along(turned.tip) < -3)
-            val bite = blade(139.4)
-            check(along(bite.tip) > .0 && along(bite.tail) < .0)
-            val sweep = blade(146.0).orbit - blade(144.0).orbit
-            check(if (i % 3 == 1) sweep > 1.5 else sweep < -1.5)
-            for (tick in 420..592) {
+            val clamp = blade(143.7)
+            // The return crosses in a different plane from the outward pass.
+            val closing = clamp.tip.subtract(clamp.tail).normalize()
+            check(clamp.tip.subtract(focus).dot(closing) > 1.0) { "Short clamp on pane $i" }
+            check(clamp.tail.subtract(focus).dot(closing) < -2.0) { "Overrun on pane $i" }
+            check(clamp.tip.distanceTo(blade(144.12).tip) < 1e-8)
+            check(blade(147.95).tail.distanceTo(blade(148.0).tail) > .05)
+            for (tick in 105 * 4..SpellTiming.CLOSE * 4) {
                 val pose = blade(tick / 4.0)
                 check(pose.tip.y > 0 && pose.tail.y > 0)
                 check(pose.tip.distanceTo(pose.tail) > 3.5)
+                if (tick >= 136 * 4) {
+                    val span = pose.at(.72, 1.0).subtract(pose.at(.72, -1.0))
+                    val shaft = pose.tip.subtract(pose.tail)
+                    // Project the widest section perpendicular to the visible
+                    // spine. Even the fast cuts must keep a readable glass face.
+                    val width = kotlin.math.abs(span.x * shaft.y - span.y * shaft.x) /
+                        kotlin.math.hypot(shaft.x, shaft.y)
+                    check(width > 1.55) { "Edge-on pane $i at tick ${tick / 4.0}: $width" }
+                }
             }
         }
-        check(frame(148.0).spin < -3 * Math.PI)
+        fun shear(a: Int, b: Int, at: Double) {
+            val hit = frame(at)
+            val tip = hit.Petal(a).tip
+            val shaft = tip.subtract(hit.Petal(a).tail)
+            val normal = Vec3(-shaft.y, shaft.x, .0).normalize()
+            fun side(age: Double, index: Int) = frame(age).Petal(index).tip.subtract(focus).dot(normal)
+            check(hit.Petal(a).axis.dot(hit.Petal(b).axis) < -.99)
+            check(side(at, a) * side(at, b) < -.8)
+            for (i in listOf(a, b)) {
+                val edge = hit.Petal(i)
+                check(side(at - 1.9, i) * side(at, i) < -1) { "Pane $i did not shear across the seam" }
+                check(edge.tip.distanceTo(frame(at - .5).Petal(i).tip) > 2)
+                check(edge.tip.distanceTo(frame(at + .45).Petal(i).tip) < 1e-8)
+                check(edge.tip.distanceTo(frame(at + 2).Petal(i).tip) > 3)
+            }
+        }
+        shear(0, 2, 137.6)
+        shear(3, 6, 137.6)
+        shear(1, 8, 141.0)
+        shear(7, 5, 141.0)
     }
 
     private fun checkFracture() {
