@@ -18,6 +18,8 @@ CUES = {
 }
 FOLD = (124 - CUES["sentence"][0]) / 20
 HUSH = (143 - CUES["sentence"][0]) / 20
+GLASS_PULL = (CUES["silence"][0] - 4 - CUES["sentence"][0]) / 20
+INHALE = .12
 # Return lengths include the decay beyond the direct sound. The first
 # three overlap the next cue, but none can spill into the five-tick hush.
 RETURNS = {"edict": 3.45, "horizon": 4.05, "gaze": 3.72, "sentence": 2.10, "silence": 2.20}
@@ -134,10 +136,19 @@ def ninefold(cues):
     layer(seal, "psaltery", .025, -26, trim=.14, speed=1.08, fade_out=.61)
     layer(seal, "drum", 0, -28, speed=1.5, high=530)
     layer(seal, "prism", .19, -34, trim=.08, speed=.58, fade_out=.66)
+    # Opposite pillars rise in pairs. Accent every other pair, 5.6 ticks apart.
+    layer(seal, "basalt", .30, -29, trim=.42, speed=.94, length=1.39,
+          low=36, high=360, fade_in=.12, fade_out=.55)
+    for i, speed in enumerate((.86, .71, .95)):
+        layer(seal, "quarry", (6 + 5.6 * i) / 20, -36 - i, trim=.038, speed=speed,
+              length=.42, low=112, high=960, fade_out=.23)
     layer(sky, "vault", 0, -29, speed=1.126, fade_in=.34, fade_out=.8)
     layer(sky, "eclipse", 0, -27, speed=.92, fade_in=.84, fade_out=.73)
     layer(sky, "ice", .10, -34, speed=-.71, fade_in=.22, fade_out=.53)
     layer(sky, "chimefall", .03, -35, speed=-.89, fade_in=.51, fade_out=.87)
+    # The first loose stones lift at tick 24, ten ticks into horizon.
+    layer(sky, "quarry", .50, -35, trim=.04, speed=.61, length=.71,
+          low=57, high=810, fade_out=.48)
 
     layer(cube, "glints", .006, -32, speed=.66, high=7600, fade_out=.53)
     layer(cube, "bowed", 0, -28, trim=.60, speed=.96, fade_in=.46, fade_out=.42)
@@ -176,16 +187,31 @@ def ninefold(cues):
     layer(end, "glints", .74, -34, speed=1.115, fade_out=.69, high=7600)
 
 
+def glass_intake(direct, tails):
+    # Pull the existing sound field inward after the room has been rendered.
+    # Only the dry intake reaches the centre. Leave the last 80 ms empty.
+    end = frames(GLASS_PULL + .026)
+    for bus in (direct, *tails):
+        fade(bus[:end], 0, .026)
+        bus[end:] = 0
+    layer(direct, "inrush", GLASS_PULL, -29, trim=1.31, speed=2.21, length=INHALE,
+          low=145, high=3200, fade_in=.03, fade_out=.014)
+    layer(direct, "vacuum", GLASS_PULL, -31, trim=1.51, speed=1.94, length=INHALE,
+          low=410, high=6200, fade_in=.034, fade_out=.016)
+
+
 def render(prefix, arrange, name, drive):
     cues = {key: np.zeros(frames(length)) for key, (_, length) in CUES.items()}
     arrange(cues)
     preview = np.zeros((frames(9.6), 2))
     for key, dry in cues.items():
         direct = band(dry, 29, 17000)
+        tails = [reflection(dry, key, arrange is ninefold, side) for side in range(2)]
         if arrange is ninefold:
             if key == "sentence":
                 impact_bass(direct, 0, .48, 126, 62, .24)
                 impact_bass(direct, FOLD, .68, 109, 51, .34)
+                glass_intake(direct, tails)
             elif key == "silence":
                 impact_bass(direct, 0, 1.19, 94, 41, .42)
         if arrange is absolution and key in ("sentence", "silence"):
@@ -205,11 +231,11 @@ def render(prefix, arrange, name, drive):
         if key == "sentence" and arrange is absolution:
             fade(mix[:frames(HUSH)], 0, .051)
             mix[frames(HUSH):] = 0
-        tails = [reflection(dry, key, arrange is ninefold, side) for side in range(2)]
         publish(preview, prefix + key, CUES[key][0], mix,
                 [.77 * np.tanh(drive * tail / .77) for tail in tails])
+    quiet_at = HUSH if arrange is absolution else GLASS_PULL + INHALE
     monitor(BUILD / (name + ".wav"), preview, strikes=(106, 124, 148) if arrange is ninefold else (124, 148),
-            hush=(7.15, 7.4) if arrange is absolution else None)
+            hush=(CUES["sentence"][0] / 20 + quiet_at, CUES["silence"][0] / 20))
 
 
 if __name__ == "__main__":

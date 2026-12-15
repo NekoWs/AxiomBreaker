@@ -2,7 +2,7 @@
 
 ## 当前游戏音效
 
-四门法术使用本地 Stable Audio 3 Medium 生成的 [68 条分轨](stable-audio/)。安装 Python、NumPy、SciPy，并将带 libvorbis 的 FFmpeg 加入 PATH。在仓库根目录运行以下两条命令即可离线重混。
+四门法术使用本地 Stable Audio 3 Medium 生成的 [72 条分轨](stable-audio/)。安装 Python、NumPy、SciPy，并将带 libvorbis 的 FFmpeg 加入 PATH。在仓库根目录运行以下两条命令即可离线重混。
 
 ```sh
 python tools/audio/mix_starfire_abyss.py
@@ -39,7 +39,9 @@ python tools/audio/mix_tianlu.py
 
 第 106 刻只触发一次 `sentence`。第 124 刻的第二击在该文件内偏移 0.90 秒，第 148 刻的终击独立触发。修改时可在 [mix_tianlu.py](mix_tianlu.py) 的 `absolution` 和 `ninefold` 中分别调节分轨。
 
-「九重琉璃」由竖琴滑奏和晶体轻击起势。斜切、合刺、终击分别叠加 126 → 62 Hz、109 → 51 Hz、94 → 41 Hz 的低频，依次加重。最后一击的玻璃碎响与金属共振向两侧散开。
+「九重琉璃」由竖琴滑奏和晶体轻击起势。第 6 刻起，`basalt` 的低频摩擦声衬托石柱升起。`quarry` 在第 6、11.6、17.2 刻点出三组破土声，第 24 刻伴随首批碎石离地。
+
+斜切、合刺、终击分别叠加 126 → 62 Hz、109 → 51 Hz、94 → 41 Hz 的低频，依次加重。第 144 刻起，`glass_intake` 用 26 毫秒淡出原有直达声和两条混响，同时在阵心播放 120 毫秒的 `inrush` 与 `vacuum`。吸气声不发送到混响，最后 80 毫秒保持静默。第 148 刻光柱落地，玻璃碎响与金属共振重新向两侧散开。
 
 「归于无名」的三次命中各叠加一层下滑的低频与较轻的二次谐波。横斩由 96 Hz 落到 48 Hz，折翼由 85 Hz 落到 43 Hz，终击由 82 Hz 落到 35 Hz，尾音最长。脚本在 `render` 中调用 `impact_bass`，仅将这层声音混入阵心直达声，左右反射仍沿用原始分轨。
 
