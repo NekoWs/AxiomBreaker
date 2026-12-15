@@ -20,6 +20,17 @@ vec3 through(vec2 uv, vec2 offset) {
 void main() {
     vec2 size = vec2(textureSize(SceneColor, 0));
     vec2 uv = gl_FragCoord.xy / size;
+    if (pane.x > 8.5) {
+        // material.x is zero along the incision, one at the outer edge.
+        vec2 gradient = vec2(dFdx(material.x), dFdy(material.x));
+        vec2 n = gradient / max(0.00001, length(gradient));
+        float falloff = 1.0 - smoothstep(0.0, 1.0, material.x);
+        vec2 shift = (n + vec2(-n.y, n.x) * 0.56) * (0.024 * size.y * pane.y * falloff) / size;
+        vec3 split = through(uv, shift);
+        float core = 1.0 - smoothstep(0.0, 0.18, material.x);
+        fragColor = vec4(split + core * vec3(0.47, 0.72, 1.0), pane.y * falloff);
+        return;
+    }
     vec3 eye = normalize(-viewPoint);
     vec3 normal = normalize(cross(dFdx(viewPoint), dFdy(viewPoint)));
     if (dot(normal, eye) < 0.0) normal = -normal;

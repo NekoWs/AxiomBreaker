@@ -77,6 +77,17 @@ internal object GlassOptics {
         private val f = origin.forward
         private fun relative(v: Vec3) = offset.add(v.x * f.z + v.z * f.x, v.y, v.z * f.z - v.x * f.x)
 
+        // Material 9 is a pair of wedges with opposite screen displacements.
+        // Their shared centerline never follows the blade back to the captive.
+        fun slit(start: Vec3, end: Vec3, mid: Vec3, half: Vec3, strength: Double) {
+            if (strength <= .01) return
+            val color = ((strength * 255).roundToInt() shl 24) or (9 shl 16)
+            val a = relative(start)
+            val b = relative(end)
+            batch.add(Facet(a, b, relative(mid.subtract(half)), PrismMotion.Face(0, 0, 3), color, 0f, 0f))
+            batch.add(Facet(a, b, relative(mid.add(half)), PrismMotion.Face(2, 2, 5), color, 0f, 0f))
+        }
+
         fun submit(triangle: PrismMotion.Triangle, face: PrismMotion.Face, petal: PrismMotion.Petal, power: Double) {
             val color = ((power * 255).roundToInt().coerceIn(0, 255) shl 24) or (petal.index shl 16)
             batch.add(Facet(relative(triangle.a), relative(triangle.b), relative(triangle.c),

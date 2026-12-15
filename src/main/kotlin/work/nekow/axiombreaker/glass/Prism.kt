@@ -21,6 +21,18 @@ internal class Prism(private val origin: Manifestation, ground: GroundSurface) {
             return
         }
         val petals = Array(9) { motion.Petal(it) }
+        // Preserve the same wake duration at every frame rate. The faster
+        // closing arcs need finer angular steps than the straight attack lanes.
+        val samples = when {
+            age < 107 -> 0
+            mesh.pixelSamples -> 5
+            age < 135 -> if (mesh.crowded) 3 else 6
+            mesh.crowded -> 8
+            else -> 16
+        }
+        val history = Array(samples) { j ->
+            PrismMotion(age - 1.92 * (j + 1) / samples, origin.focusY, focusScale(distance))
+        }
         val mirrors = Array(9) { Vec3.ZERO }
         for (petal in petals) {
             if (petal.open < .001) continue
@@ -60,10 +72,11 @@ internal class Prism(private val origin: Manifestation, ground: GroundSurface) {
                     }
                 }
             }
-            if (motion.m.thrust > .001) stab(mesh, motion, petal)
+            attack(mesh, motion, petal, history, lens)
             glint(mesh, nodes[3 * STEPS + 1], (.22 + .42 * cos(petal.angle).pow(8)) * size, tint)
         }
         reflections(mesh, motion, petals, mirrors)
+        if (age in 124.0..143.0) impacts(mesh, motion, petals)
     }
 
     private fun pane(mesh: CanvasMesh, lens: GlassOptics.Lens?, tri: Triangle,
@@ -76,18 +89,134 @@ internal class Prism(private val origin: Manifestation, ground: GroundSurface) {
         }
     }
 
-    private fun stab(mesh: CanvasMesh, m: PrismMotion, p: PrismMotion.Petal) {
-        val thrust = m.m.thrust
-        val base = p.at(.36, .0)
-        val root = p.at(.0, .0)
-        for (side in -1..1 step 2) {
-            val tip = root.lerp(m.center.add(.0, .0, side * 2.85 * m.scale), thrust)
-            val shoulder = base.lerp(tip, .41).add(.0, .0, side * 1.18 * m.scale * thrust)
-            val offset = Vec3(-sin(p.phase + .92), cos(p.phase + .92) * Manifestation.VERTICAL_SCALE, .0)
-                .scale(.53 * m.scale * thrust)
-            mesh.panel(base, shoulder.subtract(offset), tip, shoulder, BLUE, ICE)
-            mesh.panel(base, shoulder, tip, shoulder.add(offset), p.tint, WHITE)
-            mesh.line(base, tip, .31 * thrust * m.scale, WHITE, .046 * m.scale, ICE)
+    private fun attack(mesh: CanvasMesh, m: PrismMotion, p: PrismMotion.Petal,
+                       history: Array<PrismMotion>, lens: GlassOptics.Lens?) {
+        val t = p.elapsed
+        val s = m.scale * p.open
+        val charge = ease((m.age - 108) / 8) * (1 - ease((t + 3) / 2))
+        glint(mesh, p.tip, s * (.32 + .65 * charge), p.tint)
+        if (charge > .01) {
+            // A thin sight line retracts into the point before each discharge.
+            val end = p.tip.lerp(m.center, .72 * charge)
+            mesh.line(p.tip, end, .062 * charge * s, p.tint, .002, WHITE)
+            for (i in 0..4) {
+                val distance = (1 - ease((m.age - 108 - i * .94) / 5)) * 3.8
+                if (distance < .01) continue
+                val a = i * 2 * PI / 5
+                val q = p.tip.add(p.edge.scale(cos(a) * distance * s))
+                    .add(p.axis.cross(p.edge).scale(sin(a) * distance * s))
+                mesh.line(q, q.lerp(p.tip, .54), .013 * s, p.tint, .095 * s * charge, WHITE)
+            }
+        }
+        // Jets leave the far face only after the break-through, so they cannot
+        // precede the brief stop on contact.
+        if (t in .65..4.2) {
+            val u = (t - .65) / 3.55
+            val advance = 1 - (1 - u).pow(3)
+            val w = s * sin(u * PI)
+            val v = p.lane(-1.0).subtract(m.center).normalize()
+            val across = Vec3(-v.y, v.x, .0).normalize()
+            val depth = across.cross(v)
+            repeat(if (mesh.crowded) 4 else 9) { i ->
+                val a = i * 2.4 + p.index
+                val q = across.scale(cos(a)).add(depth.scale(sin(a)))
+                val r = (11 + 5 * sin(i * 4.3)) * advance * s
+                val end = m.center.add(v.scale(r)).add(q.scale(r * .16))
+                val start = end.lerp(m.center, .53 * (1 - u))
+                mesh.line(start, end, .024 * w, p.tint, .13 * w, WHITE)
+                if (i % 3 == 0) mesh.grain(end, .21 * w, p.tint)
+            }
+        }
+        if (t in .0..6.3) {
+            // A stationary slit remains in the attack plane after the blade exits.
+            val fade = ease(t / .34) * (1 - ease((t - 2) / 4.3))
+            val near = p.lane(11.8)
+            val far = p.lane(-1.5 - 13.2 * ease((t - .56) / 2.4))
+            val axis = near.subtract(far).normalize()
+            val across = Vec3(-axis.y, axis.x, .0).normalize()
+            val half = across.scale(.75 * s * fade)
+            val mid = near.lerp(far, .5)
+            lens?.slit(near, far, mid, half, fade)
+            for (side in -1..1 step 2) {
+                val lip = mid.add(half.scale(side * .62))
+                mesh.line(near, lip, .006, BLUE, .085 * fade * s, p.tint)
+                mesh.line(lip, far, .085 * fade * s, WHITE, .005, p.tint)
+            }
+        }
+        if (history.isEmpty()) return
+        // Swept edges follow the actual sampled poses, including the 180° flip.
+        // Never carry the incoming streak across the hit stop.
+        val strength = when {
+            m.age >= 136.8 -> .85
+            t >= 3.0 -> .58 * (1 - ease((t - 4.8) / 1.6))
+            t >= .65 -> 1.0
+            t >= .0 -> 1 - ease(t / .36)
+            t >= -3 -> ease((t + 3) / 1.5)
+            else -> .56 * ease((m.age - 107) / 2) * (1 - ease((m.age - 114) / 3))
+        }
+        if (strength < .01) return
+        var a = p.at(.71, -1.0)
+        var b = p.at(.71, 1.0)
+        var point = p.tip
+        var heel = p.tail
+        for ((i, past) in history.withIndex()) {
+            if (t > .65 && past.age < PrismMotion.hitAt(p.group)) break
+            val prev = past.Petal(p.index)
+            val taper = 1 - (i + 1.0) / history.size
+            val c = prev.at(.71, -taper)
+            val d = prev.at(.71, taper)
+            val width = strength * (1 - i.toDouble() / history.size)
+            val tail = strength * taper
+            if (!mesh.pixelSamples) {
+                mesh.glow(a, b, d, c, p.tint, .32 * width, .32 * tail)
+                mesh.line(a, c, .089 * s * width, WHITE, .089 * s * tail, p.tint)
+                mesh.line(b, d, .052 * s * width, p.tint, .052 * s * tail, BLUE)
+            } else {
+                mesh.grain(c, .16 * width, p.tint)
+                mesh.grain(d, .14 * width, ICE)
+            }
+            if (m.age > 137.0) {
+                mesh.line(heel, prev.tail, .18 * s * width, p.tint, .18 * s * tail, WHITE)
+                heel = prev.tail
+            }
+            mesh.line(point, prev.tip, .18 * s * width, WHITE, .18 * s * tail, p.tint)
+            a = c
+            b = d
+            point = prev.tip
+        }
+    }
+
+    private fun impacts(mesh: CanvasMesh, m: PrismMotion, blades: Array<PrismMotion.Petal>) {
+        for (group in 0..3) {
+            val bite = group == 3
+            val t = if (bite) m.age - 139 else blades[group].elapsed
+            if (t !in .0..3.95) continue
+            val tint = if (bite) WHITE else blades[group].tint
+            val strength = 1 - ease((t - .48) / 3.45)
+            val out = 1 - (1 - t / 4).pow(3)
+            val size = m.scale * strength
+            val r = (1.15 + (if (bite) 7.3 else 5.6) * out) * m.scale
+            val focus = m.center.add(.0, if (group == 1) -1.65 * out * m.scale else .0, .0)
+            val bank = when (group) { 0 -> -.5; 1 -> .0; 2 -> .83; else -> -.24 }
+            val tilt = when (group) { 0 -> .83; 1 -> 1.46; 2 -> -.74; else -> .48 }
+            fun ring(a: Double, radius: Double): Vec3 {
+                val x = cos(a) * radius
+                val y = sin(a) * radius * cos(tilt)
+                return focus.add(x * cos(bank) - y * sin(bank), x * sin(bank) + y * cos(bank), radius * sin(a) * sin(tilt))
+            }
+            val count = if (mesh.crowded) 24 else 48
+            for (i in 0 until count) {
+                val a = i * 2 * PI / count
+                val b = (i + 1) * 2 * PI / count
+                val hot = (.77 + .42 * sin(3 * a + t)) * size
+                mesh.line(ring(a, r), ring(b, r), .21 * hot, WHITE, .12 * hot, tint)
+                if (i % 2 == 0) {
+                    val reach = r * (.53 + .38 * sin(i * 7.34))
+                    mesh.line(ring(a, reach), ring(a, reach + out * (2 + 1.8 * cos(i * 3.42))),
+                        .13 * hot, WHITE, .005, tint)
+                }
+            }
+            glint(mesh, focus.add(.0, .0, -2.4 * m.scale), 3.8 * size, tint)
         }
     }
 
@@ -114,7 +243,7 @@ internal class Prism(private val origin: Manifestation, ground: GroundSurface) {
     // Three travelling pulses. At each bounce a small mirror on the central
     // rib tips into the bisecting plane, steering the ray to the next petal.
     private fun reflections(mesh: CanvasMesh, m: PrismMotion, petals: Array<PrismMotion.Petal>, nodes: Array<Vec3>) {
-        val level = ease((m.age - 76) / 6) * (1 - ease((m.age - 132) / 6))
+        val level = ease((m.age - 76) / 6) * (1 - ease((m.age - 107) / 7))
         if (level <= .0) return
         for (ray in 0..2) {
             val head = (m.age - 76) * .236 + ray * 3

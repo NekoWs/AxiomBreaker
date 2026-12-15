@@ -205,7 +205,7 @@ internal class EdictFrames(
             }
             val lit = if (glass) {
                 age in SpellTiming.CUT - 3.0..SpellTiming.CUT + 5.0 ||
-                    age in SpellTiming.FOLD - 3.0..SpellTiming.FOLD + 5.0 ||
+                    age in SpellTiming.FOLD - 3.0..SpellTiming.FOLD + 17.5 ||
                     age in SpellTiming.CLOSE - 6.0..SpellTiming.CLOSE + 7.0
             } else age <= SpellTiming.CLOSE + 10.0
             if (!origin.pixel && lit) {

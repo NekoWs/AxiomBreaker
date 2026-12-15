@@ -27,7 +27,7 @@ internal class Rupture(private val mesh: CanvasMesh) {
         if (cut < -1) prison(motion)
         if (cut in -11.0..7.0) seed(cut)
         if (motion.fissure > .0) cleave(motion)
-        if (EclipseMotion.onset(cut) > .0 && fold < 2) {
+        if (EclipseMotion.onset(cut) > .0 && fold < -2) {
             for (side in -1..1 step 2) fault(cut, fold, side)
         }
         if (cut > 2 && close < 0) eclipse(motion)
@@ -177,7 +177,7 @@ internal class Rupture(private val mesh: CanvasMesh) {
     private fun fault(t: Double, fold: Double, side: Int) {
         val run = EclipseMotion.onset(t)
         val bend = ease((t - 4) / 14)
-        val tear = ease((fold + 6) / 8)
+        val tear = ease((fold + 9) / 7)
         val strength = run * (1 - tear) * viewScale
         val angle = EclipseMotion.CUT_ANGLE - .92 * bend - .75 * tear
         val c = cos(angle)
@@ -233,11 +233,12 @@ internal class Rupture(private val mesh: CanvasMesh) {
         val burst = ease((fold + 2) / 4) * (1 - ease((fold - 3) / 10))
         val size = viewScale * ease((cut - 2) / 5) * motion.remaining
         if (size <= .001) return
-        val radius = size * (2.35 + 1.34 * burst - 1.28 * motion.thrust)
+        val contact = maxOf(0.0, 1 - ease(abs(fold - 4) / 1.85), 1 - ease(abs(fold - 8) / 1.85))
+        val radius = size * (2.35 + .63 * burst - 1.36 * motion.thrust - 1.14 * contact - .98 * ease((fold - 10) / 5))
         val facets = 1 - ease((fold + 6) / 7)
-        val invert = ease((fold - 5) / 9)
+        val invert = ease((fold - 10) / 9)
         val spin = .11 * cut + .87 * motion.roll + 1.42 * invert
-        val inside = blend(0x030214, 0xfffdf1, invert)
+        val inside = blend(0x030214, 0xfffdf1, maxOf(invert, contact))
         fun contour(a: Double): Double {
             val t = a - spin
             val diamond = 1.0 / (abs(cos(t)) + abs(sin(t)))

@@ -45,6 +45,7 @@ object GlassCheck {
             override fun run(helper: GameTestHelper) {
                 checkPayload()
                 checkMotion()
+                checkBlades()
                 checkFracture()
                 checkCasts(helper)
             }
@@ -114,6 +115,38 @@ object GlassCheck {
             check(fold.foldHit > .94 && fold.thrust > .94)
             check(star(offset).flash > .94)
         }
+    }
+
+    private fun checkBlades() {
+        val focus = Vec3(.0, 12.4, .0)
+        fun frame(age: Double) = PrismMotion(age, focus.y, 1.0)
+        for (i in 0..8) {
+            fun blade(age: Double) = frame(age).Petal(i)
+            val held = blade(118.0)
+            val direction = held.tip.subtract(focus).normalize()
+            fun along(p: Vec3) = p.subtract(focus).dot(direction)
+            check(held.tip == blade(121.0).tip && held.tail == blade(121.0).tail)
+            check(along(held.tail) > along(held.tip) && along(held.tip) > along(blade(105.0).tip))
+            val impact = 124.0 + i % 3 * 4
+            check(along(blade(impact - 1).tip) > 4.0)
+            check(blade(impact).tip.distanceTo(focus) < 1e-8)
+            check(blade(impact + .6).tip.distanceTo(focus) < .2)
+            check(along(blade(impact + 2).tip) < -5)
+            val exit = blade(impact + 3)
+            check(along(exit.tip) < along(exit.tail) && along(exit.tail) < -4)
+            val turned = blade(136.85)
+            check(along(turned.tail) < along(turned.tip) && along(turned.tip) < -3)
+            val bite = blade(139.4)
+            check(along(bite.tip) > .0 && along(bite.tail) < .0)
+            val sweep = blade(146.0).orbit - blade(144.0).orbit
+            check(if (i % 3 == 1) sweep > 1.5 else sweep < -1.5)
+            for (tick in 420..592) {
+                val pose = blade(tick / 4.0)
+                check(pose.tip.y > 0 && pose.tail.y > 0)
+                check(pose.tip.distanceTo(pose.tail) > 3.5)
+            }
+        }
+        check(frame(148.0).spin < -3 * Math.PI)
     }
 
     private fun checkFracture() {

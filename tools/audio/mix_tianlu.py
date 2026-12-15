@@ -67,9 +67,23 @@ def reflection(dry, key, glass, side):
                 layer(reflected, "ring", facet_time(i) + .16, -36 + .65 * i,
                       trim=.126, speed=(.436, .55, .655, .873)[i % 4], length=.51, fade_out=.29)
         elif key == "sentence":
-            layer(reflected, "shards", (.088, .26)[side], -32, speed=(.83, .54)[side])
-            layer(reflected, "fracture", FOLD + (.06, .16)[side], -32,
-                  trim=.84, speed=(1.1, .74)[side], fade_out=.44)
+            # Shorten the room response at each stop without cutting the dry attacks.
+            for tick, duration in ((113, .25), (127, .05), (131, .05), (135, .05)):
+                start = frames(glass_verdict_time(tick) - .025)
+                duck = np.ones(frames(duration + .05))
+                fade(duck, .025, .025)
+                reflected[start:start + len(duck)] *= 1 - .68 * duck
+            layer(reflected, "shards", (.088, .18)[side], -34, speed=(.83, .54)[side],
+                  length=.27, fade_out=.18)
+            layer(reflected, "cut", glass_verdict_time(124) + (.012, .046)[side],
+                  (-26, -29)[side], trim=.085, speed=(1.23, 1.03)[side],
+                  length=.10, fade_out=.078, low=600)
+            layer(reflected, "laserice", glass_verdict_time(128) + (.041, .008)[side],
+                  (-31, -26)[side], speed=1.28, length=.10, fade_out=.062, low=620)
+            layer(reflected, "shards", glass_verdict_time(132) + (.009, .020)[side],
+                  -27, trim=.13, speed=(1.45, 1.9)[side], length=.12, fade_out=.075, low=900)
+            layer(reflected, "cut", glass_verdict_time(136) + (.009, .017)[side],
+                  -29, trim=.085, speed=(1.43, 1.57)[side], length=.12, fade_out=.085, low=600)
         elif key == "silence":
             layer(reflected, "glints", (.51, .82)[side], -33, speed=(.87, 1.31)[side], fade_out=.6)
             layer(reflected, "diamond", (.26, .47)[side], -35, trim=.13,
@@ -164,19 +178,7 @@ def ninefold(cues):
     layer(cube, "vortex", .28, -23, trim=.31, speed=.904, length=2.25, fade_in=1.37, fade_out=.14)
     layer(cube, "shards", 1.85, -27, speed=-1.14, length=.60, fade_out=.052)
 
-    layer(hits, "cut", 0, -22, trim=.085, speed=1.21, high=9100)
-    layer(hits, "laserice", 0, -23, speed=.77, length=.89, fade_out=.31)
-    layer(hits, "drum", 0, -21, trim=.024, speed=1.43, high=1200)
-    layer(hits, "prismatic", .015, -30, speed=1.42, length=.78, fade_out=.38)
-    layer(hits, "prism", .16, -30, trim=.09, speed=-1.54, length=.73, fade_out=.05)
-    layer(hits, "sweep", FOLD - .39, -23, trim=.054, speed=1.19)
-    layer(hits, "crash", FOLD, -18, trim=.088, speed=1.14, fade_out=.38, high=8800)
-    layer(hits, "drum", FOLD, -17, trim=.029, speed=1.19, fade_out=.33)
-    layer(hits, "fracture", FOLD, -24, trim=.86, speed=.75, fade_out=.55)
-    for i, speed in enumerate((.436, .55, .655, .873, .98, .655, .55, .873, 1.31)):
-        layer(hits, "ring", FOLD + i * .013, -35 - i * .5, trim=.126, speed=speed, fade_out=.48)
-    layer(hits, "vortex", 1.23, -26, trim=.78, speed=1.86, length=.84, fade_out=.13)
-    layer(hits, "bloom", 1.19, -31, trim=.08, speed=-1.37, length=.86, fade_out=.19)
+    glass_verdict(hits)
 
     layer(end, "cataclysm", 0, -14, trim=.081, speed=1.08)
     layer(end, "crack", 0, -24, speed=.51)
@@ -185,6 +187,50 @@ def ninefold(cues):
     layer(end, "flare", .038, -29, speed=.63, fade_out=1.51, high=7400)
     layer(end, "chimefall", .065, -28, speed=1.17, fade_out=1.15)
     layer(end, "glints", .74, -34, speed=1.115, fade_out=.69, high=7600)
+
+
+def glass_verdict_time(tick):
+    return (tick - CUES["sentence"][0]) / 20
+
+
+def glass_verdict(hits):
+    layer(hits, "cut", 0, -22, trim=.085, speed=1.21, length=.32, fade_out=.19, high=9100)
+    layer(hits, "laserice", 0, -23, speed=.77, length=.30, fade_out=.19)
+    layer(hits, "drum", 0, -21, trim=.024, speed=1.43, length=.29, fade_out=.14, high=1200)
+    layer(hits, "prismatic", .015, -30, speed=1.42, length=.26, fade_out=.14)
+    layer(hits, "prism", glass_verdict_time(118), -32, trim=.09, speed=-1.54,
+          length=.27, fade_in=.07, fade_out=.02)
+    layer(hits, "sweep", glass_verdict_time(120), -29, trim=.054, speed=1.34,
+          length=.18, fade_in=.035, fade_out=.025)
+
+    # Short wind breaks keep the three passages distinct before they turn back.
+    for tick, speed, drum_speed in ((124, 1.24, 1.19), (128, 1.66, 1.63), (132, .92, 1.34)):
+        at = glass_verdict_time(tick)
+        layer(hits, "sweep", at, -22, trim=.054, speed=speed, length=.135,
+              fade_out=.055, low=250, high=8800)
+        layer(hits, "drum", at, -21, trim=.029, speed=drum_speed, length=.115,
+              fade_out=.065, high=1900)
+    layer(hits, "crash", glass_verdict_time(124), -19, trim=.088, speed=1.14,
+          length=.16, fade_out=.095, high=8800)
+    layer(hits, "ring", glass_verdict_time(124) + .019, -24, trim=.126, speed=1.12,
+          length=.12, fade_out=.075, low=980)
+    layer(hits, "laserice", glass_verdict_time(128), -19, speed=1.28, length=.16, fade_out=.08)
+    layer(hits, "fracture", glass_verdict_time(128) + .028, -27, trim=.86, speed=1.27,
+          length=.11, fade_out=.065, low=860)
+    layer(hits, "plasma", glass_verdict_time(132), -20, speed=1.17,
+          length=.16, fade_out=.082, low=210, high=6300)
+    layer(hits, "shards", glass_verdict_time(132) + .025, -24, trim=.13, speed=1.64,
+          length=.10, fade_out=.061, low=900)
+
+    layer(hits, "cut", glass_verdict_time(136), -22, trim=.085, speed=1.48,
+          length=.14, fade_out=.061, high=9000)
+    layer(hits, "crash", glass_verdict_time(137), -22, trim=.088, speed=1.37,
+          length=.11, fade_out=.069, low=255, high=8000)
+    layer(hits, "vortex", glass_verdict_time(139), -23, trim=.78, speed=2.32,
+          length=.23, fade_in=.026, fade_out=.043, low=210)
+    for tick, speed, level in ((139, 1.16, -29), (141, 1.47, -27), (142.3, 1.78, -25), (143.3, 2.09, -25)):
+        layer(hits, "shards", glass_verdict_time(tick), level, trim=.13, speed=speed,
+              length=.048, fade_out=.027, low=800, high=10000)
 
 
 def glass_intake(direct, tails):
@@ -243,7 +289,10 @@ def render(prefix, arrange, name, drive):
         if arrange is ninefold:
             if key == "sentence":
                 impact_bass(direct, 0, .48, 126, 62, .24)
-                impact_bass(direct, FOLD, .68, 109, 51, .34)
+                impact_bass(direct, FOLD, .16, 109, 65, .27)
+                impact_bass(direct, glass_verdict_time(128), .13, 137, 72, .19)
+                impact_bass(direct, glass_verdict_time(132), .16, 117, 53, .23)
+                impact_bass(direct, glass_verdict_time(136), .19, 143, 64, .21)
                 glass_intake(direct, tails)
             elif key == "silence":
                 impact_bass(direct, 0, 1.19, 94, 41, .42)

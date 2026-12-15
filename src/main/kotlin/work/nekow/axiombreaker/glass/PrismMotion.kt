@@ -2,7 +2,6 @@ package work.nekow.axiombreaker.glass
 
 import net.minecraft.world.phys.Vec3
 import work.nekow.axiombreaker.GroundSurface
-import work.nekow.axiombreaker.Manifestation
 import work.nekow.axiombreaker.SpellTiming
 import work.nekow.axiombreaker.ease
 import kotlin.math.*
@@ -13,49 +12,79 @@ internal class PrismMotion(val age: Double, val focus: Double, viewScale: Double
     val m = EclipseMotion(age)
     private val turn = m.turn
     val opticalAngle = turn + .68 * sin(turn) + .52 * m.roll
-    private val unfurl = ease((age - 105) / 16)
-    private val pinch = ease((age - 138) / 8)
-    private val rebound = ((age - 146) / 5).coerceIn(.0, 1.0)
-    // Stop adapting to the viewer before release. Even a moving spectator sees
-    // the same ballistic paths, and seeking straight into the tail needs no history.
-    val scale = (viewScale + (1 - viewScale) * ease((age - 125) / 13)) *
-        (1 - .46 * pinch + .64 * rebound * rebound)
-    private val tilt = -.42 + .72 * ease((m.fold + 3) / 12) + .76 * ease((m.fold - 9) / 10) - .88 * pinch
-    private val cant = .27 * cos(m.fold * .16) - .31 * ease((m.fold - 8) / 10)
-    private val c = cos(cant)
-    private val s = sin(cant)
-    private val ct = cos(tilt)
-    private val st = sin(tilt)
     val center = Vec3(.0, focus, .0)
+    val scale = viewScale + (1 - viewScale) * ease((age - 132) / 6)
+    private val draw = ease((age - 107) / 8)
+    private val lock = ease((age - 88) / 17)
+    private val converge = ease((age - 136.8) / 2.6)
+    private val crush = ease((age - 140) / 7)
+    private val spinTime = (age - 139.4).coerceIn(.0, 8.6)
+    // Accelerate into a turn and a half. Keep angular velocity through release.
+    val spin = -(spinTime * spinTime * (.232 - .012 * spinTime))
+    private val spread = ease((age - 139.4) / 3.6)
 
     inner class Petal(val index: Int) {
-        val tint = when (index % 3) { 0 -> 0xffc979; 1 -> 0x99efff; else -> 0xd2a5ff }
+        val group = index % 3
+        val elapsed = age - hitAt(group)
+        val tint = when (group) { 0 -> 0xffc979; 1 -> 0x99efff; else -> 0xd2a5ff }
         val open = ease((age - 55 - (index * 4 % 9) * 1.57) / 12)
-        val phase = index * 2 * PI / 9 + m.azimuth
-        private val curl = ease((m.fold + .92 - 1.5 * (index % 3)) / 14)
-        private val spine = sin(index * 4.71 + m.fold * .29)
-        val angle = opticalAngle + index * 2 * PI / 9 + .45 * spine
-        val crack = age - 136 - (index % 3) * .56
-        val power = open * (.57 + .43 * unfurl)
-        private val sweep = .5 + .5 * sin(angle * 2)
-        private val arcStart = phase + (1 - unfurl) * (.55 * sin(turn + index) - .3)
+        val angle = opticalAngle + index * 2 * PI / 9 + .45 * sin(index * 4.71 + m.fold * .29)
+        val crack = age - 138 - group * .22
+        val power = open * (.63 + .37 * draw)
+        private val entry = lanes[index]
+        private val settle = ease((elapsed - 3.0) / 1.85)
+        private val align = ease((age - 135) / 4.4)
+        // The ice trio shears against the six outer blades. Spread its three
+        // overhead entry lanes into a balanced triangle only after the bite.
+        val orbit = if (group == 1) -.82 * spin + (index / 3 - 1) * spread * 4 * PI / 9 else spin
+        private val axisTilt = (.31 * sin(spin * .7) + if (group == 1) -.82 else .32) * converge
+        private val azimuth = entry.angle + (1 - lock) * (.49 * (1 - open) + .075 * sin(age * .13 + index)) +
+            align * (entry.slot * PI * 2 / 9 - entry.angle) + orbit
+        private val depth = entry.depth * (1 - align) + align * (group - 1) * .48
+        private val ca = cos(azimuth)
+        private val sa = sin(azimuth)
+        private val ct = cos(axisTilt)
+        private val st = sin(axisTilt)
+        private fun inclined(x: Double, y: Double, z: Double) = Vec3(x, y * ct - z * st, z * ct + y * st)
+        private val radial = inclined(ca, sa, depth).normalize()
+        private val tangent = inclined(-sa, ca, .0)
+        private val normal = radial.cross(tangent)
+        private val flip = PI * settle * if (index % 2 == 0) 1 else -1
+        val axis = radial.scale(cos(flip)).add(tangent.scale(sin(flip)))
+        private val lateral = tangent.scale(cos(flip)).subtract(radial.scale(sin(flip)))
+        private val bank = .64 * sin(index * 2.71) + 2.42 * (draw - 1) + 1.12 * settle +
+            (.24 * sin(angle) * (1 - lock)) - .87 * align - .13 * orbit
+        val edge = lateral.scale(cos(bank)).add(normal.scale(sin(bank)))
+        private val ridge = axis.cross(edge)
+        private val length = (7.65 + .58 * cos(index * 4.6)) * open * (1 + .36 * converge - .48 * crush)
+        private val ready = 9.25 + .82 * sin(2.3 * index)
+        // Signed distance along a fixed attack line. The edge stalls at the
+        // captive, then the entire blade clears the opposite side before it turns.
+        private val signed = when {
+            elapsed < -3 -> 5.7 + (ready - 5.7) * draw + (1 - lock) * (2.8 * (1 - open) + .43 * sin(angle))
+            elapsed < 0 -> ready * (1 - ((elapsed + 3) / 3).pow(3))
+            elapsed < .65 -> -.19 * ease(elapsed / .65)
+            else -> -.19 - (EXIT + length - .19) * ease((elapsed - .65) / 2.35)
+        }
+        private val midpoint = (signed + length * .5) * (1 - converge) +
+            (1.36 + 1.36 * crush - .79 * (age - 146.8).coerceIn(.0, 1.2).pow(2) - length * .5) * converge
+        private val pivot = radial.scale(midpoint).add(tangent.scale(.76 * converge * (1 - .68 * crush)))
+        private fun stage(v: Vec3) = center.add(scale * v.x, scale * v.y * .76, scale * v.z)
+        val tip = stage(pivot.subtract(axis.scale(length * .5)))
+        val tail = stage(pivot.add(axis.scale(length * .5)))
+        // Keep the cut fixed in its original plane while the blade turns away.
+        fun lane(r: Double): Vec3 {
+            val line = Vec3(cos(entry.angle), sin(entry.angle), entry.depth).normalize()
+            return stage(line.scale(r))
+        }
 
         fun at(t: Double, side: Double): Vec3 {
-            val belly = sin(PI * t)
-            val arc = arcStart + (1 - t) * (.92 - curl * 1.81) * unfurl + .17 * belly
-            val twist = (1 - t) * 1.36 - curl * 2.4 + .29 * spine + (1 - unfurl) * .68 * sin(angle)
-            val w = (2.29 + .34 * spine) * belly * side * (.5 + .5 * unfurl)
-            val drawn = 2.78 + .98 * curl + (9.69 + 1.26 * spine) * t +
-                (1.62 - 2.84 * m.thrust) * (1 - t) * (1 - curl)
-            val folded = 7.2 + sweep + (t - .5) * (3.7 + 1.6 * sweep)
-            val r = (folded + (drawn - folded) * unfurl) * (.6 + .4 * open)
-            val a = arc + w * cos(twist) * open / r
-            val h = 2.15 * sin(phase + t * PI) + 1.25 * belly +
-                (w * sin(twist) + .37 * belly * (1 - abs(side))) * open
-            val x = scale * cos(a) * r
-            val y = scale * (sin(a) * r * ct - h * st)
-            val z = scale * (sin(a) * r * st + h * ct)
-            return Vec3(x * c - y * s, focus + (x * s + y * c) * Manifestation.VERTICAL_SCALE, z)
+            // Long straight leading edge, a raised spine and clipped shoulders.
+            val shoulder = if (t < .72) t / .72 else (1 - t) / .28
+            val width = open * (1.40 - .33 * converge) * shoulder * (.84 + .16 * sin(PI * t))
+            val across = width * (side + .13 * sin(PI * t) - .62 * converge * (1 - t))
+            val relief = width * (.36 * (1 - abs(side)) + .18 * side * (t - .5))
+            return stage(pivot.add(axis.scale((t - .5) * length)).add(edge.scale(across)).add(ridge.scale(relief)))
         }
 
         fun nodes(): Array<Vec3> = Array((STEPS + 1) * 3) { k ->
@@ -69,6 +98,18 @@ internal class PrismMotion(val age: Double, val focus: Double, viewScale: Double
     }
 
     companion object {
+        fun hitAt(group: Int) = SpellTiming.FOLD + 4 * group
+        private const val EXIT = 6.6
+        // Slots run around the final cage. Each triplet occupies a different
+        // attack plane until the return, including a nearly axial violet cut.
+        private class Lane(degrees: Double, val depth: Double, val slot: Int) {
+            val angle = Math.toRadians(degrees)
+        }
+        private val lanes = arrayOf(
+            Lane(152.0, -.32, 4), Lane(66.0, .34, 1), Lane(-22.0, -.93, -1),
+            Lane(24.0, .28, 0), Lane(91.0, -.43, 2), Lane(-84.0, 1.36, -2),
+            Lane(-161.0, .56, -4), Lane(116.0, .13, 3), Lane(-114.0, -.37, -3)
+        )
         const val STEPS = 9
         const val LAST = 187
         private const val SAMPLE = .05
@@ -110,7 +151,7 @@ internal class PrismMotion(val age: Double, val focus: Double, viewScale: Double
         private val velocity = p.subtract(before.center).scale(1 / SAMPLE)
         private val axis = Vec3(sin(id * 3.61), cos(id * 2.37), .53).normalize()
         private val speed = (if (last) .064 else .09 + .16 * (.5 + .5 * sin(id * 2.73))) * if (id % 2 == 0) 1 else -1
-        private val drag = 2.9
+        private val drag = 1.55
         private val carried = velocity.scale(drag * (1 - exp(-life / drag)))
         private val pressure = Vec3(p.x, .0, p.z).normalize().scale(1.8 + 1.6 * sin(id * 1.37))
         private val fade = if (last) 1.4 else 4.0 + 2 * cos(id * 4.3)
