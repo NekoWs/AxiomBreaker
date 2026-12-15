@@ -29,6 +29,7 @@ import net.neoforged.neoforge.event.entity.player.PlayerEvent
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent
 import net.neoforged.neoforge.event.tick.PlayerTickEvent
 import work.nekow.axiombreaker.glass.EclipseMotion
+import work.nekow.axiombreaker.glass.PrismMotion
 import java.util.UUID
 import java.util.function.Consumer
 import kotlin.math.floor
@@ -44,6 +45,7 @@ object GlassCheck {
             override fun run(helper: GameTestHelper) {
                 checkPayload()
                 checkMotion()
+                checkFracture()
                 checkCasts(helper)
             }
         })
@@ -111,6 +113,41 @@ object GlassCheck {
             check(slash.cutHit > .94 && slash.sweep > .94)
             check(fold.foldHit > .94 && fold.thrust > .94)
             check(star(offset).flash > .94)
+        }
+    }
+
+    private fun checkFracture() {
+        val floor = object : GroundSurface {
+            override fun peak(radius: Double) = 3.0
+            override fun floorAt(local: Vec3, radius: Double, bottom: Double, feather: Double) =
+                if (local.x < -5) bottom else if (local.z < -1) 3.0 else .0
+        }
+        val release = SpellTiming.CLOSE.toDouble()
+        val start = PrismMotion(release, 15.4, 1.0)
+        val before = PrismMotion(release - .05, 15.4, .14)
+        val flights = start.flights(floor)
+        check(flights.size == 9 * 32)
+        check(flights.count { it.last } == 1 && flights.any { !it.supported })
+        check(flights.single { it.last }.landing == Vec3(.0, 3.065, -3.2))
+        check(flights.filter { it.contact > 184 }.single().contact == 187.0)
+        check((0..8).map { start.Petal(it).angle }.distinct().size == 9)
+        fun close(a: Vec3, b: Vec3) = check(a.distanceTo(b) < 1e-8) { "$a != $b" }
+        for (flight in flights) {
+            val face = PrismMotion.faces[flight.face]
+            val original = face.triangle(start.Petal(flight.petal).nodes())
+            val previous = face.triangle(before.Petal(flight.petal).nodes())
+            val first = flight.triangle(release)
+            val next = flight.triangle(release + .0001)
+            close(original.a, first.a)
+            close(original.b, first.b)
+            close(original.c, first.c)
+            check(first.b.subtract(first.a).cross(first.c.subtract(first.a)).lengthSqr() > 1e-9)
+            val incoming = original.a.subtract(previous.a).scale(20.0)
+            val outgoing = next.a.subtract(first.a).scale(10000.0)
+            check(incoming.distanceTo(outgoing) < .002) { "Lost momentum on $face" }
+            close(flight.position(flight.contact), flight.landing)
+            check(flight.strength(release) == 1.0 && flight.strength(flight.contact) == .0)
+            check(flight.contact < SpellTiming.END)
         }
     }
 

@@ -7,6 +7,7 @@ import net.minecraft.world.phys.AABB
 import net.minecraft.world.phys.Vec3
 import work.nekow.axiombreaker.glass.Descent as GlassDescent
 import work.nekow.axiombreaker.glass.Firmament as GlassFirmament
+import work.nekow.axiombreaker.glass.Prism
 import work.nekow.axiombreaker.glass.Rupture as GlassRupture
 import work.nekow.axiombreaker.starfire.StormScene
 import work.nekow.particledrawing.api.ClientParticleTerrain
@@ -139,6 +140,7 @@ internal class EdictFrames(
     private val includeEclipse: Boolean, private val tier: Int,
 ) {
     private val glass = origin.rite.glass
+    private val prism = if (glass) Prism(origin, terrain) else null
     private val stones = Monoliths(terrain, glass)
     private val sealFloor = SealFloor(terrain, origin.rise)
     private val sealScale = origin.sealScale(terrain)
@@ -173,6 +175,12 @@ internal class EdictFrames(
             stage.paint("wave", Field.WAVE, BODY) {
                 if (glass) GlassRupture(it).afterimage(age - SpellTiming.CLOSE, sealFloor)
                 else Rupture(it).afterimage(age - SpellTiming.CLOSE, sealFloor)
+            }
+        }
+        if (prism != null && age > SpellTiming.LIFT) {
+            val camera = stage.cameraLocal
+            stage.paint("prism", Field.IRIS, BODY, .72, pass = fading) {
+                prism.render(it, age, hypot(camera.x, camera.z))
             }
         }
         if (age in SpellTiming.LIFT.toDouble()..SpellTiming.CLOSE + 18.0) {

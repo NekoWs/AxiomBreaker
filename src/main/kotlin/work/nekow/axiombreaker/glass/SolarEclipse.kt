@@ -26,6 +26,7 @@ internal class EclipseMotion(val age: Double) {
     // Lock before the sweep. The last fraction of the stroke and the nine
     // inward points stay at full reach across the server's damage tick.
     val lock = ease((cut + 13) / 9)
+    val turn = .054 * (age - SpellTiming.LIFT) + 1.12 * lock
     val sweep = ease((cut + 3.25) / 2.45)
     val cutFront = 18.0 - 43.0 * sweep
     val cutTail = 18.0 + 3.5 * sweep

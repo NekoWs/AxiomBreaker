@@ -161,8 +161,8 @@ internal class Omens private constructor(private val pixel: Boolean) : EdictOmen
     ))
 
     // The last chord frees the light trapped around the solar limb.
-    private val returnToSky = layer(dust(1180, ivory, azure, gold, white), 44, sparks(3), mapOf(
-        "phase" to "i*2.399963", "release" to "min(1,max(0,(age-11*u)/30))",
+    private val returnToSky = layer(dust(1180, ivory, azure, gold, white), 35, sparks(3), mapOf(
+        "phase" to "i*2.399963", "release" to "min(1,max(0,(age-9*u)/25))",
         "dx" to "(12.7+19*u+25*release)*cos(phase+0.41*release)",
         "dy" to "12.6+(12.7+19*u)*sin(phase)*(0.1+release)+release*release*(13+28*u)",
         "dz" to "-6+10*sin(i*8.2)+release*(i%23-10)"
@@ -223,7 +223,7 @@ internal class Omens private constructor(private val pixel: Boolean) : EdictOmen
         "scale" to scale("0.26+0.12*sin(i*0.71)", 2.32), "color.a" to "0.59*sin(progress*3.14159)"
     ))
 
-    private val hush = layer(dust(620, ivory, azure, white), 44, sparks(1), mapOf(
+    private val hush = layer(dust(620, ivory, azure, white), 34, sparks(1), mapOf(
         "wake" to "max(0,age-${SpellTiming.WAVE_END - SpellTiming.CLOSE}*u)",
         "weight" to "min(1,wake/6)", "sway" to "sin(0.15*wake+2*i)",
         "theta" to "i*2.39996+0.022*wake*(1-2*(i%2))",
@@ -231,7 +231,7 @@ internal class Omens private constructor(private val pixel: Boolean) : EdictOmen
     ), mapOf(
         "pos.x" to "extent*cos(theta)", "pos.z" to "extent*sin(theta)",
         "pos.y" to "0.26+weight*(0.61+0.42*sway)+wake*(0.091+0.063*sin(i*4.22))",
-        "scale" to scale("0.28+0.17*sin(i*4.18)", 2.15), "color.a" to "weight*(1-progress*progress)"
+        "scale" to scale("0.28+0.17*sin(i*4.18)", 2.15), "color.a" to "weight*(1-progress*progress)*min(1,(1-progress)*3)"
     ))
 
     override fun seal(level: ServerLevel, scene: Manifestation, scale: Double) {

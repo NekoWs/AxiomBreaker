@@ -31,7 +31,6 @@ internal class Rupture(private val mesh: CanvasMesh) {
             for (side in -1..1 step 2) fault(cut, fold, side)
         }
         if (cut > 2 && close < 0) eclipse(motion)
-        if (motion.petals > .0 && close < 0) iris(motion)
         if (close >= -2) finalStar(close)
     }
 
@@ -44,7 +43,7 @@ internal class Rupture(private val mesh: CanvasMesh) {
         val fold = m.lock
         val light = enter * (1 - ease((m.cut + 4) / 3))
         if (light < .005) return
-        val turn = .054 * t + 1.12 * fold
+        val turn = m.turn
         val tilt = .41 - .039 * t
         val roll = PI / 4 + .18 * sin(.08 * t)
         val c = cos(EclipseMotion.CUT_ANGLE)
@@ -279,124 +278,6 @@ internal class Rupture(private val mesh: CanvasMesh) {
         }
         val glint = (facets + invert) * size
         if (glint > .0) spark(Vec3(.0, .0, -radius - .08), glint * 1.44, GOLD)
-    }
-
-    private fun iris(motion: EclipseMotion) {
-        val fold = motion.fold
-        val tilt = -.42 + .72 * ease((fold + 3) / 12) + 1.14 * ease((fold - 9) / 11)
-        val turn = motion.azimuth
-        val thrust = motion.thrust
-        val cant = .27 * cos(fold * .16) - .31 * ease((fold - 8) / 10)
-        val rollC = cos(cant)
-        val rollS = sin(cant)
-        val tiltC = cos(tilt)
-        val tiltS = sin(tilt)
-        val scale = viewScale * motion.petals * motion.remaining
-        if (scale <= .001) return
-        fun orbit(angle: Double, radius: Double, height: Double): Vec3 {
-            val x = scale * cos(angle) * radius
-            val y = scale * (sin(angle) * radius * tiltC - height * tiltS)
-            val z = scale * (sin(angle) * radius * tiltS + height * tiltC)
-            return Vec3(x * rollC - y * rollS, x * rollS + y * rollC, z)
-        }
-        // The same material turns inside out: the tip precedes the root, then the
-        // root overtakes it. Each petal twists around its own long axis as it falls.
-        repeat(9) { i ->
-            val phase = i * TURN / 9 + turn
-            val curl = ease((fold + .92 - 1.5 * (i % 3)) / 14)
-            val spine = sin(i * 4.71 + fold * .29)
-            val tint = if (i % 3 == 0) GOLD else if (i % 3 == 1) ICE else 0xd2a5ff
-            fun blade(t: Double, side: Double): Vec3 {
-                val belly = sin(PI * t)
-                val arc = phase + (1 - t) * (.92 - curl * 1.81) + .17 * belly
-                val twist = (1 - t) * 1.36 - curl * 2.4 + .29 * spine
-                val w = (2.29 + .34 * spine) * belly * side
-                val radius = 2.78 + .98 * curl + (9.69 + 1.26 * spine) * t +
-                    (1.62 - 2.84 * thrust) * (1 - t) * (1 - curl)
-                return orbit(arc + (w * cos(twist) / radius), radius,
-                    2.15 * sin(phase + t * PI) + 1.25 * belly + w * sin(twist))
-            }
-            // The nine roots rush in from the drawn-back petals. Split the
-            // bevel over both faces of the dark core so the points remain
-            // visible to observers on the far side as well.
-            if (thrust > .001) {
-                val base = blade(.36, .0)
-                val root = blade(.0, .0)
-                for (face in -1..1 step 2) {
-                    val end = Vec3(.0, .0, face * 2.85 * scale)
-                    val tip = root.lerp(end, thrust)
-                    val shoulder = base.lerp(tip, .41).add(.0, .0, face * 1.18 * scale * thrust)
-                    val normal = Vec3(-sin(phase + .92), cos(phase + .92), .0).scale(scale * thrust)
-                    val left = shoulder.subtract(normal.scale(.53))
-                    val right = shoulder.add(normal.scale(.53))
-                    mesh.panel(base, left, tip, shoulder, BLUE, ICE)
-                    mesh.panel(base, shoulder, tip, right, tint, WHITE)
-                    mesh.line(base, tip, .31 * thrust * scale, WHITE, .046 * scale, ICE)
-                    if (i % 3 == 0) spark(left, .57 * scale * thrust, GOLD)
-                }
-            }
-            if (mesh.pixelSamples) {
-                // Loose streams travel down each blade into the iris. Only the leading
-                // edge catches the light, leaving dark space between adjacent streams.
-                for (lane in -4..4) {
-                    val rate = .019 + .003 * cos(i * 1.73 + lane)
-                    val lead = lane == -4
-                    val count = ((if (lead) 39 else 31) / mesh.spacing).toInt()
-                    val phaseShift = 2.0 - (fold + 4) * rate + lane * .07
-                    for (j in 0 until count) {
-                        val u = (j.toDouble() / count + phaseShift) % 1.0
-                        if (abs(lane) > 1 && u < .064) continue
-                        val position = blade(u, lane * .25 + .052 * sin(fold * .21 + j * 3))
-                        val shine = (.5 + .5 * sin(19 * u + i - fold * .32))
-                        val tintHere = when {
-                            lead -> blend(tint, WHITE, shine)
-                            lane == 4 -> blend(BLUE, ICE, u)
-                            lane == 0 -> blend(0x251252, 0xbb81ff, shine)
-                            else -> blend(0x080521, 0x412284, u * shine)
-                        }
-                        val size = scale * kotlin.math.sqrt(mesh.spacing) * (if (lead) .205 else .23 + .089 * shine)
-                        mesh.grain(position.x, position.y, position.z, size, tintHere)
-                    }
-                }
-            } else {
-                var a = blade(.0, -1.0)
-                var mid = a
-                var b = a
-                val steps = if (mesh.crowded) 11 else 17
-                repeat(steps) { k ->
-                    val u = (k + 1).toDouble() / steps
-                    val nextA = blade(u, -1.0)
-                    val nextMid = blade(u, .0)
-                    val nextB = blade(u, 1.0)
-                    val dusk = blend(0x301258, 0x8967ec, u)
-                    mesh.panel(a, nextA, nextMid, mid, 0x0f0a33, dusk)
-                    mesh.panel(mid, nextMid, nextB, b, BLUE, 0x090625)
-                    mesh.stroke(a, nextA, .124 * scale, tint, .079 * scale, WHITE)
-                    mesh.stroke(b, nextB, .054 * scale, ICE)
-                    mesh.stroke(mid, nextMid, .036 * scale, WHITE)
-                    if (k % 3 == 1) mesh.stroke(nextA, nextMid, .064 * scale, tint, .014, BLUE)
-                    val spark = nextB.lerp(nextMid, .5 + .45 * cos(k * 1.3 + fold * .21)).add(.0, .0, -.061)
-                    mesh.stroke(spark, spark.add(.08 * scale, .0, .0), .064 * scale, WHITE)
-                    a = nextA
-                    mid = nextMid
-                    b = nextB
-                }
-            }
-            val sparks = if (mesh.crowded) 6 else if (mesh.pixelSamples) 9 else 13
-            repeat(sparks) { j ->
-                val k = i * sparks + j
-                val f = j.toDouble() / sparks
-                val angle = phase + f * TURN / 9
-                val r = 13.92 + 1.7 * sin(k * 53.97 + fold * .34)
-                val h = 1.42 * sin(k * 9.77 + fold * .31)
-                val p = orbit(angle, r, h)
-                val q = orbit(angle - .046 - .067 * f, r + .4, h + .13)
-                val v = orbit(angle - .02, r + .6 + .62 * sin(k.toDouble()), h)
-                mesh.panel(p, q, v, v, BLUE, tint)
-                mesh.stroke(p, q, .059 * scale, tint, .018, WHITE)
-                if (j % 4 == 0) spark(p, .32 * scale, tint)
-            }
-        }
     }
 
     private fun spark(p: Vec3, size: Double, color: Int) {

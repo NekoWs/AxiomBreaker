@@ -1,0 +1,71 @@
+#version 330
+#extension GL_ARB_separate_shader_objects : require
+
+uniform sampler2D SceneColor;
+uniform sampler2D SceneDepth;
+layout(location = 0) in vec3 viewPoint;
+layout(location = 1) flat in vec2 axis;
+layout(location = 2) flat in vec3 pane;
+layout(location = 3) in vec2 material;
+layout(location = 0) out vec4 fragColor;
+
+// Do not bend a foreground wall or the player's body into a pane behind it.
+// The world attachment uses reversed depth.
+vec3 through(vec2 uv, vec2 offset) {
+    vec2 hit = uv + offset;
+    float front = texture(SceneDepth, hit).r;
+    return texture(SceneColor, front > gl_FragCoord.z + 0.00001 ? uv : hit).rgb;
+}
+
+void main() {
+    vec2 size = vec2(textureSize(SceneColor, 0));
+    vec2 uv = gl_FragCoord.xy / size;
+    vec3 eye = normalize(-viewPoint);
+    vec3 normal = normalize(cross(dFdx(viewPoint), dFdy(viewPoint)));
+    if (dot(normal, eye) < 0.0) normal = -normal;
+    float rim = pow(1.0 - clamp(dot(eye, normal), 0.0, 1.0), 3.0);
+    float power = pane.y;
+    float family = mod(pane.x, 3.0);
+    vec3 tint = family < 0.5 ? vec3(1.0, 0.73, 0.34) :
+                family < 1.5 ? vec3(0.32, 0.88, 1.0) : vec3(0.71, 0.52, 1.0);
+
+    // Each crystal rotates the transmitted ray about its own optical axis.
+    vec3 ray = refract(-eye, normal, 1.0 / (1.43 + 0.018 * pane.x));
+    mat2 spin = mat2(axis.x, axis.y, -axis.y, axis.x);
+    vec2 bend = spin * (ray.xy + eye.xy) + 0.18 * axis;
+    vec2 border = min(uv, 1.0 - uv);
+    float limit = smoothstep(0.0, 0.09, min(border.x, border.y));
+    vec2 offset = bend * power * limit * (size.y / size) * clamp(4.5 / length(viewPoint), 0.035, 0.15);
+    // Deliberately separate the fine, bright particles into spectral flecks.
+    // The separation collapses with each shard's optical power as it falls.
+    vec3 world = vec3(through(uv, offset * 1.12).r, through(uv, offset).g, through(uv, offset * 0.88).b);
+    vec3 back = through(uv, -offset * 0.76);
+    vec3 reflected = reflect(-eye, normal);
+    float sweep = dot(reflected, normalize(vec3(axis, 0.45)));
+    float fire = pow(max(sweep, 0.0), 14.0);
+    float vein = pow(max(1.0 - abs(sweep + 0.28) * 8.0, 0.0), 3.0);
+    vec3 body = mix(world, back, 0.12 + 0.32 * rim) * mix(vec3(1.0), tint, 0.27);
+    body += vec3(0.035, 0.052, 0.14) + tint * (0.09 + 0.44 * rim + 0.58 * fire + 0.23 * vein);
+    // The same jagged central seam and alternating diagonals as PrismMotion.faces.
+    // Derivative widths soften the engraved edges at long range.
+    float row = material.x;
+    float side = abs(material.y);
+    float outline = min(1.0, min(row, 9.0 - row)) - side;
+    float width = clamp(fwidth(outline), 0.012, 0.21);
+    float bevel = 1.0 - smoothstep(0.0, 1.35 * width, outline);
+    float rib = 1.0 - smoothstep(0.0, clamp(fwidth(material.y), 0.012, 0.15), side);
+    float rowBase = floor(row);
+    float along = mod(rowBase, 2.0) < 1.0 ? 1.0 - fract(row) : fract(row);
+    float seam = side - along;
+    float fork = 1.0 - smoothstep(0.0, clamp(fwidth(seam), 0.015, 0.18), abs(seam));
+    float age = pane.z - rowBase * 0.94;
+    float crack = rib * smoothstep(-0.18, 0.18, pane.z - row * 0.94);
+    if (rowBase > 0.5 && rowBase < 7.5) {
+        crack = max(crack, fork * smoothstep(-0.16, 0.16, age - side - (material.y < 0.0 ? 0.86 : 1.18)));
+    }
+    float band = pow(max(dot(axis, vec2(cos(row * 0.89), sin(row * 0.89))), 0.0), 6.0);
+    body += tint * (0.11 + 0.27 * band) * (1.0 - side) + 0.09 * rib;
+    body = mix(body, mix(tint, vec3(1.0), 0.45 + 0.52 * band), bevel * 0.87);
+    body += (0.48 * tint + 0.44) * crack;
+    fragColor = vec4(body, power * 0.86 * smoothstep(0.32, 1.55, length(viewPoint)));
+}

@@ -200,6 +200,39 @@ def glass_intake(direct, tails):
           low=410, high=6200, fade_in=.034, fade_out=.016)
 
 
+def glass_fall(direct, tails):
+    strike = CUES["silence"][0]
+
+    def at(tick):
+        return (tick - strike) / 20
+
+    # Leave space after the last of the scattered fragments for the single final contact.
+    for bus in (direct, *tails):
+        cut = frames(at(185))
+        fade(bus[:cut], 0, .56)
+        bus[cut:] = 0
+
+    layer(direct, "fracture", at(164), -21, trim=.86, speed=1.2, length=.24,
+          fade_out=.11, low=510, high=9600)
+    layer(tails[0], "shards", at(164) + .025, -28, speed=1.07, length=.25,
+          fade_out=.12, low=790, high=8200)
+    layer(tails[1], "shards", at(164) + .064, -29, speed=.81, length=.24,
+          fade_out=.12, low=780, high=7400)
+    for tick, side, speed, level in (
+        (169, 0, 1.13, -26), (172, 1, .82, -24), (176, 0, .94, -28),
+        (179, 1, 1.22, -29), (182, 0, 1.02, -31),
+    ):
+        layer(tails[side], "ring", at(tick), level, trim=.126, speed=speed, length=.105,
+              fade_out=.061, low=940, high=9200)
+        layer(direct, "ring", at(tick), level - 9, trim=.126, speed=speed, length=.09,
+              fade_out=.05, low=720, high=7800)
+    layer(direct, "ring", at(187), -22, trim=.126, speed=1.31, length=.19,
+          fade_out=.09, low=820, high=8400)
+    for side, delay in enumerate((.025, .044)):
+        layer(tails[side], "ring", at(187) + delay, -37 - side, trim=.126, speed=1.31,
+              length=.19 - delay, fade_out=.095, low=1150, high=6100)
+
+
 def render(prefix, arrange, name, drive):
     cues = {key: np.zeros(frames(length)) for key, (_, length) in CUES.items()}
     arrange(cues)
@@ -214,6 +247,7 @@ def render(prefix, arrange, name, drive):
                 glass_intake(direct, tails)
             elif key == "silence":
                 impact_bass(direct, 0, 1.19, 94, 41, .42)
+                glass_fall(direct, tails)
         if arrange is absolution and key in ("sentence", "silence"):
             # Keep the low end in the direct source, out of the lateral returns.
             if key == "sentence":
@@ -227,7 +261,7 @@ def render(prefix, arrange, name, drive):
             fade(attack, .006, .055)
             direct[start:start + len(attack)] *= 1 + .18 * attack
         mix = .77 * np.tanh(drive * direct / .77)
-        fade(mix, .001, .18 if key != "sentence" else .03)
+        fade(mix, .001, .03 if key == "sentence" or (arrange is ninefold and key == "silence") else .18)
         if key == "sentence" and arrange is absolution:
             fade(mix[:frames(HUSH)], 0, .051)
             mix[frames(HUSH):] = 0

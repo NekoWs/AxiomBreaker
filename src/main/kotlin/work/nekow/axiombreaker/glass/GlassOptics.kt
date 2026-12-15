@@ -1,0 +1,170 @@
+package work.nekow.axiombreaker.glass
+
+import com.mojang.blaze3d.pipeline.TextureTarget
+import com.mojang.blaze3d.systems.RenderSystem
+import com.mojang.blaze3d.vertex.DefaultVertexFormat
+import com.mojang.renderpearl.api.pipeline.*
+import com.mojang.renderpearl.api.textures.FilterMode
+import net.minecraft.client.Minecraft
+import net.minecraft.client.renderer.BindGroupLayouts
+import net.minecraft.client.renderer.StagedVertexBuffer
+import net.minecraft.client.renderer.state.level.LevelRenderState
+import net.minecraft.resources.Identifier
+import net.minecraft.util.context.ContextKey
+import net.minecraft.world.phys.AABB
+import net.minecraft.world.phys.Vec3
+import net.neoforged.api.distmarker.Dist
+import net.neoforged.bus.api.EventPriority
+import net.neoforged.bus.api.SubscribeEvent
+import net.neoforged.fml.common.EventBusSubscriber
+import net.neoforged.neoforge.client.event.*
+import net.neoforged.neoforge.event.GameShuttingDownEvent
+import org.joml.Matrix4f
+import work.nekow.axiombreaker.Manifestation
+import java.util.Optional
+import java.util.OptionalDouble
+import kotlin.math.roundToInt
+
+/** PD extracts the silver rims. Submit their exact interiors together, sampling
+ * one read-only copy of the finished world before the hand and HUD are drawn. */
+@EventBusSubscriber(modid = "axiombreaker", value = [Dist.CLIENT])
+internal object GlassOptics {
+    private fun id(path: String) = Identifier.fromNamespaceAndPath("axiombreaker", path)
+    private val key = ContextKey<MutableList<Facet>>(id("glass_facets"))
+    private val pipeline = RenderPipeline.builder()
+        .withLocation(id("pipeline/prism"))
+        .withBindGroupLayout(BindGroupLayouts.PROJECTION)
+        .withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
+        .withBindGroupLayout(BindGroupLayout.builder()
+            .withUniform("SceneColor", UniformType.COMBINED_IMAGE_SAMPLER)
+            .withUniform("SceneDepth", UniformType.COMBINED_IMAGE_SAMPLER).build())
+        .withVertexShader(id("core/prism"))
+        .withFragmentShader(id("core/prism"))
+        .withVertexBinding(0, DefaultVertexFormat.POSITION_TEX_COLOR)
+        .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
+        .withDepthStencilState(DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, false))
+        .withColorTargetState(ColorTargetState(BlendFunction.TRANSLUCENT))
+        .withCull(false)
+        .build()
+
+    @JvmStatic @SubscribeEvent
+    fun register(event: RegisterRenderPipelinesEvent) = event.registerOptionalPipeline(pipeline)
+
+    private var extracting: LevelRenderState? = null
+    private var staged: StagedVertexBuffer? = null
+    private var copy: TextureTarget? = null
+
+    // Bracket the normal-priority PD extract callback. No live scene references
+    // cross into the render pass, even for a paused or late-starting playback.
+    @JvmStatic @SubscribeEvent(priority = EventPriority.HIGHEST)
+    fun begin(event: ExtractLevelRenderStateEvent) {
+        extracting = event.renderState
+        event.renderState.setRenderData(key, null)
+    }
+
+    @JvmStatic @SubscribeEvent(priority = EventPriority.LOWEST)
+    fun end(event: ExtractLevelRenderStateEvent) {
+        extracting = null
+    }
+
+    internal class Facet(val a: Vec3, val b: Vec3, val c: Vec3, val nodes: PrismMotion.Face,
+                         val color: Int, val angle: Float, val crack: Float) {
+        val depth = a.lengthSqr() + b.lengthSqr() + c.lengthSqr()
+    }
+
+    class Lens(private val batch: MutableList<Facet>, origin: Manifestation, camera: Vec3) {
+        private val offset = origin.center.subtract(camera)
+        private val f = origin.forward
+        private fun relative(v: Vec3) = offset.add(v.x * f.z + v.z * f.x, v.y, v.z * f.z - v.x * f.x)
+
+        fun submit(triangle: PrismMotion.Triangle, face: PrismMotion.Face, petal: PrismMotion.Petal, power: Double) {
+            val color = ((power * 255).roundToInt().coerceIn(0, 255) shl 24) or (petal.index shl 16)
+            batch.add(Facet(relative(triangle.a), relative(triangle.b), relative(triangle.c),
+                face, color, petal.angle.toFloat(), petal.crack.toFloat()))
+        }
+    }
+
+    fun visible(origin: Manifestation): Boolean {
+        val camera = extracting?.cameraRenderState ?: return true
+        val box = AABB.ofSize(origin.center, 48.0, 2 * (origin.focusY + 22.0), 48.0)
+        return camera.cullFrustum.isVisible(box)
+    }
+
+    fun lens(origin: Manifestation): Lens? {
+        val state = extracting ?: return null
+        if (RenderSystem.getCompiledPipelineNullable(pipeline) == null) return null
+        val batch = state.getRenderData(key) ?: ArrayList<Facet>(288).also { state.setRenderData(key, it) }
+        return Lens(batch, origin, state.cameraRenderState.pos)
+    }
+
+    @JvmStatic @SubscribeEvent
+    fun draw(event: RenderLevelStageEvent.AfterLevel) {
+        val batch = event.levelRenderState.getRenderData(key)
+        if (batch.isNullOrEmpty()) {
+            copy?.destroyBuffers()
+            copy = null
+            return
+        }
+        val shader = RenderSystem.getCompiledPipelineNullable(pipeline) ?: return
+        val target = Minecraft.getInstance().gameRenderer.mainRenderTarget()
+        val color = target.colorTextureView ?: return
+        val depth = target.depthTextureView ?: return
+        val source = copy?.takeIf { it.width == target.width && it.height == target.height &&
+            it.colorTexture?.format == color.texture().format && it.depthTexture?.format == depth.texture().format }
+            ?: run {
+                copy?.destroyBuffers()
+                TextureTarget("Ninefold scene", target.width, target.height, color.texture().format,
+                    depth.texture().format).also { copy = it }
+            }
+        val buffer = staged ?: StagedVertexBuffer({ "Ninefold facets" }, 24576).also { staged = it }
+        buffer.endDraw()
+        val draw = buffer.appendDraw(DefaultVertexFormat.POSITION_TEX_COLOR, PrimitiveTopology.TRIANGLES)
+        val writer = buffer.getVertexBuilder(draw)
+        batch.sortByDescending { it.depth }
+        for (face in batch) {
+            fun vertex(p: Vec3, node: Int) {
+                // Green/blue retain the material coordinates after separation.
+                val attributes = face.color or ((node / 3) shl 8) or (node % 3)
+                writer.addVertex(p.x.toFloat(), p.y.toFloat(), p.z.toFloat())
+                    .setUv(face.angle, face.crack).setColor(attributes)
+            }
+            vertex(face.a, face.nodes.a)
+            vertex(face.b, face.nodes.b)
+            vertex(face.c, face.nodes.c)
+        }
+        buffer.upload()
+        val info = buffer.getExecuteInfo(draw) ?: return
+        val view = RenderSystem.getDynamicUniforms().writeTransform(Matrix4f(event.modelViewMatrix))
+        val encoder = RenderSystem.getDevice().createCommandEncoder()
+        encoder.copyTextureToTexture(color.texture(), requireNotNull(source.colorTexture), 0, 0, 0, 0, 0, target.width, target.height)
+        encoder.copyTextureToTexture(depth.texture(), requireNotNull(source.depthTexture), 0, 0, 0, 0, 0, target.width, target.height)
+        val samplers = RenderSystem.getSamplerCache()
+        encoder.createRenderPass({ "Ninefold refraction" }, color, Optional.empty(), depth, OptionalDouble.empty()).use { pass ->
+            RenderSystem.bindDefaultUniforms(pass)
+            pass.setUniform("DynamicTransforms", view)
+            pass.setUniform("SceneColor", requireNotNull(source.colorTextureView), samplers.getClampToEdge(FilterMode.LINEAR))
+            pass.setUniform("SceneDepth", requireNotNull(source.depthTextureView), samplers.getClampToEdge(FilterMode.NEAREST))
+            pass.setPipeline(shader)
+            pass.setVertexBuffer(0, info.vertexBuffer().slice())
+            pass.setIndexBuffer(info.indexBuffer(), info.indexType())
+            pass.drawIndexed(info.indexCount(), 1, info.firstIndex(), info.baseVertex(), 0)
+        }
+    }
+
+    @JvmStatic @SubscribeEvent
+    fun finish(event: RenderFrameEvent.Post) {
+        staged?.endFrame()
+        if (copy != null && Minecraft.getInstance().level == null) {
+            copy?.destroyBuffers()
+            copy = null
+        }
+    }
+
+    @JvmStatic @SubscribeEvent
+    fun close(event: GameShuttingDownEvent) {
+        staged?.close()
+        staged = null
+        copy?.destroyBuffers()
+        copy = null
+    }
+}
