@@ -230,22 +230,21 @@ internal class Rupture(private val mesh: CanvasMesh) {
     private fun eclipse(motion: EclipseMotion) {
         val cut = motion.cut
         val fold = motion.fold
-        val burst = ease((fold + 2) / 4) * (1 - ease((fold - 3) / 10))
-        val size = viewScale * ease((cut - 2) / 5) * motion.remaining
+        // The dark seal splits before the first pass, exposing the victim
+        // between strokes. Keep the rim behind the target as a size cue.
+        val aperture = ease((fold + 8.5) / 5.5)
+        val size = viewScale * ease((cut - 2) / 5) * (1 - ease((fold - 5) / 8))
         if (size <= .001) return
-        val contact = maxOf(PrismMotion.passImpulse(motion.age), PrismMotion.shearImpulse(motion.age))
-        val radius = size * (2.35 + .63 * burst - 1.36 * motion.thrust - .79 * contact - .98 * ease((fold - 10) / 5))
-        val facets = 1 - ease((fold + 6) / 7)
-        val invert = ease((fold - 10) / 9)
-        val spin = .11 * cut + .87 * motion.roll + 1.42 * invert
-        val inside = blend(0x030214, 0xfffdf1, maxOf(invert, contact))
+        val radius = size * (2.35 - .35 * aperture - .21 * PrismMotion.passImpulse(motion.age))
+        val facets = 1 - aperture
+        val spin = .11 * cut + .87 * motion.roll
+        val inside = 0x030214
         fun contour(a: Double): Double {
             val t = a - spin
             val diamond = 1.0 / (abs(cos(t)) + abs(sin(t)))
-            val rays = 1.0 + invert * (.95 * cos(3 * t).pow(8) - .27)
-            return radius * (1 + facets * (1.51 * diamond - 1)) * rays
+            return radius * (1 + facets * (1.51 * diamond - 1))
         }
-        fun point(a: Double, r: Double, z: Double) = Vec3(r * cos(a), r * sin(a) / Manifestation.VERTICAL_SCALE, z)
+        fun point(a: Double, r: Double, z: Double) = Vec3(r * cos(a), r * sin(a) / Manifestation.VERTICAL_SCALE, z + aperture * .5)
         repeat(96) { i ->
             val a = i * TURN / 96
             val b = (i + 1) * TURN / 96
@@ -254,30 +253,29 @@ internal class Rupture(private val mesh: CanvasMesh) {
             val flare = .5 + .5 * cos(3 * a + .42 * cut)
             val tint = blend(0xa887ff, GOLD, flare)
             val ink = blend(0x10113e, 0x6142ae, facets * (.5 + .5 * cos(a * 4 - spin * 4)))
-            val edge = blend(ink, GOLD, invert)
-            for (face in -1..1 step 2) {
-                val p = Vec3(.0, .0, face * radius)
-                mesh.panel(p, p, point(b, r1, .0), point(a, r0, .0), inside, edge)
-                // Broken rings cross the night face at different rates. They peel away
-                // with the inversion, leaving a negative six-point star behind.
+            if (facets > .0) for (face in -1..1 step 2) {
+                val z = face * radius * facets
+                val a0 = point(a, r0 * aperture, z)
+                val b0 = point(b, r1 * aperture, z)
+                mesh.panel(a0, b0, point(b, r1, .0), point(a, r0, .0), inside, ink)
                 for (ring in 0..1) {
-                    if (fold > 11 || (i + ring * 9) % 24 < 6) continue
+                    if ((i + ring * 9) % 24 < 6) continue
                     val offset = (if (ring == 0) spin else -spin) * .71
-                    val r = radius * (.51 + .27 * ring + .14 * sin(a * 3 + spin)) * (1 + invert * 1.61)
-                    val z = face * radius * (.78 - .21 * ring)
-                    val x = point(a + offset, r, z)
-                    val y = point(b + offset, r, z)
-                    val w = (.021 + ring * .012) * size * (1 - ease((fold - 8) / 3))
+                    val r = radius * (aperture + facets * (.51 + .27 * ring + .14 * sin(a * 3 + spin)))
+                    val depth = z * (.78 - .21 * ring)
+                    val x = point(a + offset, r, depth)
+                    val y = point(b + offset, r, depth)
+                    val w = (.021 + ring * .012) * size * facets
                     mesh.stroke(x, y, w, tint, w, WHITE)
-                    if ((i + 9 * ring) % 24 == 13) spark(x, .28 * size, tint)
+                    if ((i + 9 * ring) % 24 == 13) spark(x, .28 * size * facets, tint)
                 }
             }
-            val rim = (.093 + .18 * flare) * size
+            val rim = (.093 + .18 * flare) * size * (1 - .69 * aperture)
             mesh.panel(point(a, r0, .0), point(b, r1, .0), point(b, r1 + rim, .0), point(a, r0 + rim, .0), WHITE, tint)
-            val reach = size * (.17 + burst * 1.3 + .57 * sin(37.6 * i + cut * .39))
+            val reach = size * (.17 + .48 * sin(37.6 * i + cut * .39))
             mesh.stroke(point(a, r0 + rim, .0), point(a, r0 + rim + reach, .0), .046 * size, tint, .004, WHITE)
         }
-        val glint = (facets + invert) * size
+        val glint = facets * size
         if (glint > .0) spark(Vec3(.0, .0, -radius - .08), glint * 1.44, GOLD)
     }
 

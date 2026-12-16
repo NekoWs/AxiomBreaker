@@ -176,7 +176,7 @@ internal class Omens private constructor(private val pixel: Boolean) : EdictOmen
     )
 
     // The bright edges trace the two escaping lips of the cut, then part in depth.
-    private val seams = layer(dust(if (pixel) 540 else 672, white, ivory, azure, gold), 24, sparks(2), mapOf(
+    private val seams = layer(dust(if (pixel) 540 else 672, white, ivory, azure, gold), 18, sparks(1), mapOf(
         "side" to "1-2*(i%2)", "rise" to "min(1,age/6)",
         "reach" to "rise*rise*(3-2*rise)", "turn" to "min(1,max(0,(age-4)/14))",
         "roll" to "turn*turn*(3-2*turn)", "angle" to "0.29-0.92*roll",
@@ -186,7 +186,7 @@ internal class Omens private constructor(private val pixel: Boolean) : EdictOmen
         "dy" to "side*(along*sin(angle)+across*cos(angle))",
         "dz" to "side*3.7*offset*roll+0.47*cos(i*17.7)"
     ), local + mapOf(
-        "scale" to scale("0.27+0.17*cos(i*11.71)", 2.1), "color.a" to "min(1,age/3)*min(1,(24-age)/8)"
+        "scale" to scale("0.27+0.17*cos(i*11.71)", 2.1), "color.a" to "min(1,age/3)*min(1,(18-age)/7)"
     ))
 
     private fun byShear(value: (Shear) -> Double) = Shear.entries.joinToString("+") {

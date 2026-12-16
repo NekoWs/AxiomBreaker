@@ -89,7 +89,10 @@ internal object GlassOptics {
         }
 
         fun submit(triangle: PrismMotion.Triangle, face: PrismMotion.Face, petal: PrismMotion.Petal, power: Double) {
-            val color = ((power * 255).roundToInt().coerceIn(0, 255) shl 24) or (petal.index shl 16)
+            // The side index occupies two bits of blue. Keep the upper six
+            // for the position of the contact highlight along the pane.
+            val color = ((power * 255).roundToInt().coerceIn(0, 255) shl 24) or (petal.index shl 16) or
+                ((petal.glimmer * 63).roundToInt() shl 2)
             batch.add(Facet(relative(triangle.a), relative(triangle.b), relative(triangle.c),
                 face, color, petal.angle.toFloat(), petal.crack.toFloat()))
         }

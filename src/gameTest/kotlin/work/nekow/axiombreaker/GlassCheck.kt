@@ -130,33 +130,47 @@ object GlassCheck {
             check(held.tip == blade(118.0).tip && held.tail == blade(118.0).tail)
             check(along(held.tail) > along(held.tip) && along(held.tip) > along(blade(105.0).tip))
             val impact = PrismMotion.hitAt(i)
-            check(along(blade(impact - 1).tip) > 4.0)
             check(blade(impact).tip.distanceTo(focus) < 1e-8)
-            check(blade(impact + .6).tip.distanceTo(focus) < .2)
-            check(along(blade(impact + 2).tip) < -5)
-            val exit = blade(impact + 3)
-            check(along(exit.tip) < along(exit.tail) && along(exit.tail) < -4)
-            val turned = blade(impact + 4.45)
-            check(along(turned.tail) < along(turned.tip) && along(turned.tip) < -3)
+            val incoming = along(blade(impact - .01).tip) / .01
+            val outgoing = -along(blade(impact + .01).tip) / .01
+            check(incoming > 4 && kotlin.math.abs(outgoing - incoming) < .04) {
+                "Pane $i stalled or jumped at contact ($incoming to $outgoing)"
+            }
+            for (step in -3..5) {
+                val at = impact + step / 3.0
+                check(along(blade(at).tip) - along(blade(at + 1.0 / 3).tip) > .65) {
+                    "Pane $i lost forward progress at $at"
+                }
+            }
+            val exit = blade(impact + 2.15)
+            check(along(exit.tip) < along(exit.tail) && along(exit.tail) < -1.5) { "Early turn on pane $i" }
+            val turned = blade(impact + 6.5)
+            check(turned.axis.dot(held.axis) < -.42 && along(turned.tip) < -1) { "Incomplete hook on pane $i" }
             val clamp = blade(143.7)
             // The return crosses in a different plane from the outward pass.
             val closing = clamp.tip.subtract(clamp.tail).normalize()
-            check(clamp.tip.subtract(focus).dot(closing) > 1.0) { "Short clamp on pane $i" }
-            check(clamp.tail.subtract(focus).dot(closing) < -2.0) { "Overrun on pane $i" }
+            check(clamp.tip.subtract(focus).dot(closing) > 4.0) { "Short clamp on pane $i" }
+            check(clamp.tail.subtract(focus).dot(closing) < .9) { "Overrun on pane $i" }
             check(clamp.tip.distanceTo(blade(144.12).tip) < 1e-8)
             check(blade(147.95).tail.distanceTo(blade(148.0).tail) > .05)
-            for (tick in 105 * 4..SpellTiming.CLOSE * 4) {
-                val pose = blade(tick / 4.0)
+            // Sample every frame at 60 FPS, including the fastest part of each turn.
+            for (tick in 105 * 3..SpellTiming.CLOSE * 3) {
+                val age = tick / 3.0
+                val pose = blade(age)
+                val prev = blade(age - 1.0 / 3)
+                check(pose.axis.dot(prev.axis) > .90) { "Snap turn on pane $i at $age" }
+                check(pose.tip.distanceTo(prev.tip) < 2.6) { "Jump on pane $i at $age" }
+                if (age >= 118) check(PrismMotion(age, focus.y, .14).Petal(i).tip.distanceTo(pose.tip) < 1e-8)
                 check(pose.tip.y > 0 && pose.tail.y > 0)
                 check(pose.tip.distanceTo(pose.tail) > 3.5)
-                if (tick >= 136 * 4) {
+                if (age >= 115) {
                     val span = pose.at(.72, 1.0).subtract(pose.at(.72, -1.0))
                     val shaft = pose.tip.subtract(pose.tail)
                     // Project the widest section perpendicular to the visible
                     // spine. Even the fast cuts must keep a readable glass face.
                     val width = kotlin.math.abs(span.x * shaft.y - span.y * shaft.x) /
                         kotlin.math.hypot(shaft.x, shaft.y)
-                    check(width > 1.55) { "Edge-on pane $i at tick ${tick / 4.0}: $width" }
+                    check(width > 1.42) { "Edge-on pane $i at tick $age: $width" }
                 }
             }
         }
@@ -167,19 +181,22 @@ object GlassCheck {
             val normal = Vec3(-shaft.y, shaft.x, .0).normalize()
             fun side(age: Double, index: Int) = frame(age).Petal(index).tip.subtract(focus).dot(normal)
             check(hit.Petal(a).axis.dot(hit.Petal(b).axis) < -.99)
-            check(side(at, a) * side(at, b) < -.8)
+            check(side(at, a) * side(at, b) < -.8) { "Insufficient clearance on panes $a/$b" }
             for (i in listOf(a, b)) {
                 val edge = hit.Petal(i)
                 check(side(at - 1.9, i) * side(at, i) < -1) { "Pane $i did not shear across the seam" }
-                check(edge.tip.distanceTo(frame(at - .5).Petal(i).tip) > 2)
-                check(edge.tip.distanceTo(frame(at + .45).Petal(i).tip) < 1e-8)
-                check(edge.tip.distanceTo(frame(at + 2).Petal(i).tip) > 3)
+                val before = frame(at - .5).Petal(i).tip
+                val after = frame(at + 2).Petal(i).tip
+                check(edge.tip.distanceTo(before) > 1.35) { "Soft cut on pane $i" }
+                check(edge.tip.distanceTo(frame(at + .45).Petal(i).tip) < .35) { "Lost bite on pane $i" }
+                // After the bite the blade must follow through, never reset to its waiting pose.
+                check(after.subtract(edge.tip).dot(edge.tip.subtract(before)) > 2) { "Pane $i reversed on the seam" }
             }
         }
         shear(0, 2, 137.6)
-        shear(3, 6, 137.6)
-        shear(1, 8, 141.0)
-        shear(7, 5, 141.0)
+        shear(7, 5, 138.03)
+        shear(3, 6, 141.0)
+        shear(1, 8, 141.43)
     }
 
     private fun checkFracture() {

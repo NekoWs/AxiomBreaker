@@ -5,7 +5,7 @@ uniform sampler2D SceneColor;
 uniform sampler2D SceneDepth;
 layout(location = 0) in vec3 viewPoint;
 layout(location = 1) flat in vec2 axis;
-layout(location = 2) flat in vec3 pane;
+layout(location = 2) flat in vec4 pane;
 layout(location = 3) in vec2 material;
 layout(location = 0) out vec4 fragColor;
 
@@ -78,5 +78,10 @@ void main() {
     body += tint * (0.11 + 0.27 * band) * (1.0 - side) + 0.09 * rib;
     body = mix(body, mix(tint, vec3(1.0), 0.45 + 0.52 * band), bevel * 0.87);
     body += (0.48 * tint + 0.44) * crack;
+    // The contact follows the cut across the facets. A skewed reflection
+    // keeps the bevel legible while the centre is transmitting the scene.
+    float front = abs(row + 0.65 * material.y - mix(-3.0, 12.0, pane.w));
+    float glint = 1.0 - smoothstep(0.0, 2.3, front);
+    body += glint * (0.26 + 0.27 * band + 0.24 * bevel) * mix(tint, vec3(1.0), 0.32);
     fragColor = vec4(body, power * 0.86 * smoothstep(0.32, 1.55, length(viewPoint)));
 }
