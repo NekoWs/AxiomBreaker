@@ -239,6 +239,49 @@ def glass_verdict(hits):
               length=.109, fade_in=.031, fade_out=.056, low=69, high=1170)
 
 
+def glass_fragments(direct, tails):
+    # Vary the source, spacing and decay across the nine crossing contacts.
+    fragments = (
+        ("shards", .022, 1.04, .006, .044, -28),
+        ("fracture", .86, 1.18, .015, .039, -31),
+        ("shards", .109, .93, .003, .079, -24),
+        ("ice", .21, 1.13, .018, .040, -33),
+        ("fracture", .91, .85, .007, .054, -29),
+        ("shards", .194, 1.16, .004, .064, -27),
+        ("ice", .27, .94, .022, .049, -33),
+        ("shards", .053, .85, .010, .055, -30),
+        ("fracture", .86, 1.05, .013, .064, -31),
+    )
+    for (tick, pan, _), (take, trim, speed, delay, length, level) in zip(PASSES, fragments):
+        at = glass_verdict_time(tick) + delay
+        layer(direct, take, at, level, trim=trim, speed=speed, length=length,
+              fade_in=.003, fade_out=.025, low=820, high=6600)
+        near = int(pan > 0)
+        layer(tails[near], take, at + .012, level - 8, trim=trim, speed=speed,
+              length=length + .028, fade_in=.008, fade_out=.037, low=1020, high=5600)
+
+    # Two offset inward sweeps meet in the centre a fraction ahead of the first shear.
+    for side, (tick, trim, speed, length) in enumerate(((127.1, .105, -.90, .43),
+                                                       (128.25, .024, -1.09, .37))):
+        layer(tails[side], "shards", glass_verdict_time(tick), -33, trim=trim, speed=speed,
+              length=length, fade_in=.16, fade_out=.066, low=870, high=5300)
+    layer(direct, "fracture", glass_verdict_time(131.25), -26, trim=.86, speed=-.82,
+          length=.28, fade_in=.12, fade_out=.026, low=610, high=5000)
+
+
+def glass_shear(direct):
+    for (tick, _, _), (take, trim, speed, level, weight) in zip(BITES, (
+        ("fracture", .86, .97, -24, -22),
+        ("ice", .21, 1.09, -22, -20),
+        ("crash", .088, 1.24, -18, -16),
+    )):
+        at = glass_verdict_time(tick)
+        layer(direct, take, at, level, trim=trim, speed=speed, length=.052,
+              fade_in=.002, fade_out=.035, low=1100, high=6800)
+        layer(direct, "drum", at, weight, trim=.024, speed=speed, length=.108,
+              fade_in=.002, fade_out=.067, low=58, high=320)
+
+
 def glass_intake(direct, tails):
     # Pull the existing sound field inward after the room has been rendered.
     # Only the dry intake reaches the centre. Leave the last 80 ms empty.
@@ -296,6 +339,8 @@ def render(prefix, arrange, name, drive):
             if key == "sentence":
                 impact_bass(direct, 0, .48, 126, 62, .24)
                 impact_bass(direct, FOLD, .11, 107, 73, .14)
+                glass_fragments(direct, tails)
+                glass_shear(direct)
                 glass_intake(direct, tails)
             elif key == "silence":
                 impact_bass(direct, 0, 1.19, 94, 41, .42)

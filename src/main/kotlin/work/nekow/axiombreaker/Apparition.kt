@@ -30,6 +30,7 @@ import net.neoforged.neoforge.client.event.ViewportEvent
 import org.joml.Vector3f
 import org.joml.Vector4f
 import work.nekow.axiombreaker.glass.EclipseMotion as GlassMotion
+import work.nekow.axiombreaker.glass.PrismMotion
 import work.nekow.axiombreaker.starfire.StormLight
 import work.nekow.particledrawing.api.procedural.ProceduralPlayback
 
@@ -308,7 +309,7 @@ internal object Apparition {
             if (time >= SpellTiming.CLOSE + 10) continue
             val focus = scene.origin.focus
             val glint = if (scene.origin.rite.glass) {
-                with(GlassMotion(time)) { maxOf(cutHit, foldHit, flash) }
+                with(GlassMotion(time)) { maxOf(cutHit, foldHit, flash, PrismMotion.shearImpulse(time)) }
             } else with(EclipseMotion(time)) { maxOf(cutHit, foldHit, flash) }
             val intensity = (11 + 4 * glint) * amount * (1 - ease((time - SpellTiming.CLOSE) / 10))
             for (entity in state.entityRenderStates) {

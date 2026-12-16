@@ -46,6 +46,7 @@ object GlassCheck {
                 checkPayload()
                 checkMotion()
                 checkBlades()
+                checkReassembly()
                 checkFracture()
                 checkCasts(helper)
             }
@@ -144,8 +145,10 @@ object GlassCheck {
             }
             val exit = blade(impact + 2.15)
             check(along(exit.tip) < along(exit.tail) && along(exit.tail) < -1.5) { "Early turn on pane $i" }
-            val turned = blade(impact + 6.5)
-            check(turned.axis.dot(held.axis) < -.42 && along(turned.tip) < -1) { "Incomplete hook on pane $i" }
+            val rebuilt = blade(impact + PrismMotion.REFORM)
+            check(rebuilt.reversed && rebuilt.axis.dot(held.axis) < -.66 && along(rebuilt.tip) < -1) {
+                "Pane $i did not reform facing the target"
+            }
             val clamp = blade(143.7)
             // The return crosses in a different plane from the outward pass.
             val closing = clamp.tip.subtract(clamp.tail).normalize()
@@ -153,16 +156,19 @@ object GlassCheck {
             check(clamp.tail.subtract(focus).dot(closing) < .9) { "Overrun on pane $i" }
             check(clamp.tip.distanceTo(blade(144.12).tip) < 1e-8)
             check(blade(147.95).tail.distanceTo(blade(148.0).tail) > .05)
-            // Sample every frame at 60 FPS, including the fastest part of each turn.
+            // The incoming and rebuilt poses are continuous while intact.
+            // checkReassembly follows individual vertices between the two.
             for (tick in 105 * 3..SpellTiming.CLOSE * 3) {
                 val age = tick / 3.0
                 val pose = blade(age)
                 val prev = blade(age - 1.0 / 3)
+                if (pose.separating || prev.separating) continue
                 check(pose.axis.dot(prev.axis) > .90) { "Snap turn on pane $i at $age" }
-                check(pose.tip.distanceTo(prev.tip) < 2.6) { "Jump on pane $i at $age" }
+                val limit = if (pose.reversed) 4.6 else 2.6
+                check(pose.tip.distanceTo(prev.tip) < limit) { "Jump on pane $i at $age" }
                 if (age >= 118) check(PrismMotion(age, focus.y, .14).Petal(i).tip.distanceTo(pose.tip) < 1e-8)
-                check(pose.tip.y > 0 && pose.tail.y > 0)
-                check(pose.tip.distanceTo(pose.tail) > 3.5)
+                check(pose.tip.y > 0 && pose.tail.y > 0) { "Under floor $i at $age" }
+                check(pose.tip.distanceTo(pose.tail) > 3.5) { "Short pane $i at $age" }
                 if (age >= 115) {
                     val span = pose.at(.72, 1.0).subtract(pose.at(.72, -1.0))
                     val shaft = pose.tip.subtract(pose.tail)
@@ -187,7 +193,7 @@ object GlassCheck {
                 check(side(at - 1.9, i) * side(at, i) < -1) { "Pane $i did not shear across the seam" }
                 val before = frame(at - .5).Petal(i).tip
                 val after = frame(at + 2).Petal(i).tip
-                check(edge.tip.distanceTo(before) > 1.35) { "Soft cut on pane $i" }
+                check(edge.tip.distanceTo(before) > 3.1) { "Soft cut on pane $i" }
                 check(edge.tip.distanceTo(frame(at + .45).Petal(i).tip) < .35) { "Lost bite on pane $i" }
                 // After the bite the blade must follow through, never reset to its waiting pose.
                 check(after.subtract(edge.tip).dot(edge.tip.subtract(before)) > 2) { "Pane $i reversed on the seam" }
@@ -197,6 +203,57 @@ object GlassCheck {
         shear(7, 5, 138.03)
         shear(3, 6, 141.0)
         shear(1, 8, 141.43)
+        val pin = frame(143.7).Petal(4)
+        check(pin.tip.y - frame(143.2).Petal(4).tip.y > 3.2)
+        check(pin.tip.y > focus.y + 5 && pin.tail.y < focus.y - 1)
+        for (i in 0..8) if (i != 4) {
+            val jaw = frame(143.7).Petal(i)
+            val compressed = frame(146.8).Petal(i)
+            check(compressed.tip.distanceTo(focus) < .6 * jaw.tip.distanceTo(focus))
+        }
+    }
+
+    private fun checkReassembly() {
+        val faces = PrismMotion.faces
+        check(faces.size == 32)
+        for (i in 0..8) {
+            fun passage(elapsed: Double): PrismMotion.Passage {
+                val frame = PrismMotion(PrismMotion.hitAt(i) + elapsed, 12.4, 1.0)
+                return frame.Passage(frame.Petal(i, reversed = false))
+            }
+            val contact = passage(.0)
+            val departing = passage(.83)
+            val scattered = passage(2.92)
+            val gathering = passage(5.33)
+            val locked = passage(PrismMotion.REFORM)
+            check(departing.piece(0).free > .2 && departing.piece(31).free == .0)
+            check(gathering.piece(0).free > .0 && gathering.piece(31).free == .0)
+            check(faces.indices.all { scattered.piece(it).free > .7 })
+            val aim = contact.incoming.tip.subtract(contact.incoming.tail).normalize()
+            val positions = faces.indices.map { scattered.piece(it).triangle.center }
+            check(positions.all { it.subtract(contact.incoming.tip).dot(aim) > 1.0 })
+            check(positions.count { it.distanceTo(scattered.piece(0).triangle.center) > 2 } >= 12)
+            for ((k, face) in faces.withIndex()) {
+                check(contact.piece(k).triangle == face.triangle(contact.source))
+                check(locked.piece(k).triangle == face.triangle(locked.receiver.nodes()))
+            }
+            var previous = contact
+            for (step in 1..75) {
+                val t = step / 12.0
+                val now = passage(t)
+                for (k in faces.indices) {
+                    val tri = now.piece(k).triangle
+                    val prev = previous.piece(k).triangle
+                    check(tri.b.subtract(tri.a).cross(tri.c.subtract(tri.a)).lengthSqr() > 1e-8) {
+                        "Collapsed facet $i/$k at $t"
+                    }
+                    check(minOf(tri.a.y, tri.b.y, tri.c.y) > 0) { "Buried facet $i/$k at $t" }
+                    val stepSize = maxOf(prev.a.distanceTo(tri.a), prev.b.distanceTo(tri.b), prev.c.distanceTo(tri.c))
+                    check(stepSize < .86) { "Facet $i/$k jumped $stepSize at $t" }
+                }
+                previous = now
+            }
+        }
     }
 
     private fun checkFracture() {

@@ -29,11 +29,15 @@ internal class Descent(private val mesh: CanvasMesh) {
             mesh.glow(a, b, b.add(width), a.add(width), tint, power)
             mesh.glow(a, b, b.subtract(width), a.subtract(width), tint, power)
         }
-        fun flare(center: Vec3, width: Double, height: Double, tint: Int, power: Double) {
-            var last = center.add(width * scale, .0, .0)
+        fun flare(center: Vec3, width: Double, height: Double, tint: Int, power: Double, angle: Double = .0) {
+            val c = cos(angle) * scale
+            val s = sin(angle) * scale
+            var last = center.add(width * c, width * s, .0)
             for (i in 1..24) {
                 val a = i * PI / 12
-                val next = center.add(width * cos(a) * scale, height * sin(a) * scale, .0)
+                val x = width * cos(a)
+                val y = height * sin(a)
+                val next = center.add(x * c - y * s, x * s + y * c, .0)
                 val u = center.lerp(last, .34)
                 val v = center.lerp(next, .34)
                 mesh.glow(center, center, u, v, tint, power, power * .32)
@@ -57,13 +61,18 @@ internal class Descent(private val mesh: CanvasMesh) {
             flare(p, 5.2, 3.3, GOLD, .82 * m.cutHit)
         }
         if (age in 121.0..146.0) {
-            val p = focus.add(.0, .0, -2.45 * scale)
+            val p = focus.add(.0, .0, -.78 * scale)
             for (i in 0..8) {
                 val hit = PrismMotion.impulse(age, PrismMotion.hitAt(i), 1.02)
                 if (hit > .0) flare(p, 3.1, 2.1, PrismMotion.tintAt(i), .58 * hit)
             }
-            val closing = PrismMotion.shearImpulse(age)
-            if (closing > .0) flare(p, 4.1, 3.8, WHITE, .82 * closing)
+            for (cut in Shear.entries) {
+                val hit = PrismMotion.impulse(age, cut.hit, 1.65)
+                if (hit <= .0) continue
+                val width = 6.5 + 1.15 * cut.ordinal + 3.2 * (1 - hit)
+                flare(p, width, 2.48, PrismMotion.tintAt(cut.pane), .96 * hit, cut.angle)
+                flare(p, 3.0, 2.7, WHITE, .62 * hit)
+            }
         }
         if (m.descent > .0) {
             val sun = source(skyY)
