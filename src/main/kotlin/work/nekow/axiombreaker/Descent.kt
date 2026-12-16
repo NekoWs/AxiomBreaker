@@ -113,7 +113,7 @@ internal class Descent(private val mesh: CanvasMesh) {
                 mesh.glow(center, center, edge, b, 0xff8431, .94 * m.cutHit)
             }
         }
-        if (m.voidRadius > .001) {
+        if (m.voidRadius > .001 && m.rimLight > .0) {
             val r = m.voidRadius * scale
             val rim = UmbraRim(Vec3(mesh.eye.x, mesh.eye.y - focusY, mesh.eye.z), r)
             var p = focus.add(rim.at(.0))
@@ -122,7 +122,7 @@ internal class Descent(private val mesh: CanvasMesh) {
                 val a = i * PI / 40
                 val q = focus.add(rim.at(a))
                 val next = focus.add(rim.at(a, .67 * r))
-                mesh.glow(p, q, next, outer, 0xff6816, .59 + .33 * m.foldHit)
+                mesh.glow(p, q, next, outer, 0xff6816, (.59 + .33 * m.foldHit) * m.rimLight)
                 p = q
                 outer = next
             }

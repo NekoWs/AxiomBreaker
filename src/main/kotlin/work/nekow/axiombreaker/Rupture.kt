@@ -78,8 +78,9 @@ internal class Rupture(private val mesh: CanvasMesh) {
         val hit = m.cutHit
         val split = ease((m.cut + .6) / 5) * fade
         val reach = m.sweep * fade
-        val lead = m.cutFront
-        val end = m.cutTail
+        // Pull both ends in with the wings before the tips cross in front.
+        val lead = m.cutFront * fade
+        val end = m.cutTail * fade
         fun along(x: Double, dy: Double, z: Double) = point(x, x * EclipseMotion.CUT_ANGLE + dy, z)
         val charge = ease((m.cut + 7) / 4) * (1 - ease((m.cut + 2) / 2))
         if (charge > .0) {
@@ -132,9 +133,8 @@ internal class Rupture(private val mesh: CanvasMesh) {
 
     private fun singularity(m: EclipseMotion) {
         val r = m.voidRadius
-        val energy = (r / 5).coerceAtMost(1.0)
+        val energy = (r / 5).coerceAtMost(1.0) * m.rimLight
         val n = if (mesh.crowded) 56 else 96
-        val orbit = m.fold * .16
         fun ring(a: Double, radius: Double, z: Double = .0) =
             point(cos(a) * radius, sin(a) * radius, z)
         // The shell stays in world space as viewers circle around it.
@@ -152,6 +152,7 @@ internal class Rupture(private val mesh: CanvasMesh) {
             }
             last = next
         }
+        if (energy <= .001) return
         val eye = Vec3(mesh.eye.x, mesh.eye.y * Manifestation.VERTICAL_SCALE, mesh.eye.z).scale(1 / scale)
         val outline = UmbraRim(eye, r)
         fun limb(a: Double, width: Double = .0): Vec3 {
@@ -161,7 +162,7 @@ internal class Rupture(private val mesh: CanvasMesh) {
         for (i in 0 until n) {
             val a = TURN * i / n
             val b = TURN * (i + 1) / n
-            val sheen = (.5 + .5 * sin(3 * a + orbit)).pow(3)
+            val sheen = (.5 + .5 * sin(3 * (a - m.orbit))).pow(3)
             val p = limb(a)
             val q = limb(b)
             val edge = (.071 + .33 * sheen + .22 * m.foldHit) * energy
@@ -174,19 +175,21 @@ internal class Rupture(private val mesh: CanvasMesh) {
         // Each wing leaves a hooked remnant. Its torn outside edge coils
         // around the void, then the entire strip goes through the rim.
         val steps = if (mesh.crowded) 14 else 26
+        val crest = WingFold(m, 1, 1, .5).at(.5).length()
+        val base = maxOf(.95 * r, crest * (1 - m.compression))
+        val winding = (.76 + .62 * m.consume + .8 * m.compression) * m.rimLight
         repeat(6) { band ->
-            val winding = .76 + .62 * m.consume + .8 * m.compression
-            val start = band * TURN / 6 + orbit * .75 + .93 * m.compression
+            val start = band * TURN / 6 + m.orbit
             val sweep = if (band % 2 == 0) 1.0 else .76
-            var inside = ring(start, .95 * r)
+            var inside = ring(start, base)
             var outside = inside
             for (i in 1..steps) {
                 val u = i.toDouble() / steps
                 val a = start - u * winding
                 val noise = sin(i * 8.3 + band * 11.7)
-                val stretch = (.62 + .54 * m.foldHit) * sweep * u * u
-                val d = minOf(r * (.95 + stretch + .13 * u), 10.7 / maxOf(.01, -sin(a)))
-                val z = sin(start * 3 + 2.63 * u) * u * r * .77
+                val stretch = (.62 + .54 * m.foldHit) * sweep * u * u + .13 * u
+                val d = minOf(base + r * stretch * m.rimLight, 10.7 / maxOf(.01, -sin(a)))
+                val z = sin(start * 3 + 2.63 * u) * u * r * .77 * m.rimLight
                 val belly = sin(u * PI) * energy
                 val width = (.74 + .37 * noise + .31 * m.foldHit) * belly
                 val p = ring(a, d, z)

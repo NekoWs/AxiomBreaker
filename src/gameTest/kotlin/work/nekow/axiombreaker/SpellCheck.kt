@@ -88,6 +88,41 @@ object SpellCheck {
         check(opacity < .01 && Rite.DECREE.eclipse(SpellTiming.FOLD.toDouble()) == null)
     }
 
+    private fun checkWingFold() {
+        fun motion(offset: Double) = EclipseMotion(SpellTiming.FOLD + offset)
+        val closing = motion(-9.0)
+        val wrapped = motion(-2.0)
+        val impact = motion(.0)
+        val swallowed = motion(6.0)
+        check(closing.voidRadius == .0 && wrapped.rimLight < .05 && impact.rimLight > .5)
+        val crests = mutableListOf<Vec3>()
+        for (side in -1..1 step 2) {
+            fun turn(wing: Int) = WingFold(closing, wing, side, .5).turn
+            check(turn(2) > turn(0) && turn(0) > turn(1) && turn(1) > .0)
+            for (wing in 0..2) {
+                // All six sectors cover the body before the rim lights up.
+                // The ends then sink first, leaving the ridges in the wake.
+                for (i in 0..8) {
+                    val u = i / 8.0
+                    val shell = WingFold(wrapped, wing, side, u)
+                    check(shell.turn == 1.0 && shell.at(.0).z > .0 && shell.at(1.0).z < .0)
+                    val spent = WingFold(swallowed, wing, side, u)
+                    for (j in 0..12) {
+                        val v = j / 12.0
+                        check(shell.at(v).length() > wrapped.voidRadius)
+                        check(spent.at(v).length() < swallowed.voidRadius)
+                    }
+                }
+                val feather = WingFold(impact, wing, side, .5)
+                val crest = feather.at(.5)
+                check(feather.at(1.0).length() < impact.voidRadius && crest.length() > impact.voidRadius)
+                val direction = crest.normalize()
+                check(abs(direction.z) < 1e-6 && crests.all { it.dot(direction) <= .500001 })
+                crests.add(direction)
+            }
+        }
+    }
+
     @JvmStatic @SubscribeEvent
     fun register(event: RegisterGameTestsEvent) {
         val name = Identifier.fromNamespaceAndPath("axiombreaker", "edict")
@@ -97,6 +132,7 @@ object SpellCheck {
         event.registerTest(name, object : FunctionGameTestInstance(ResourceKey.create(Registries.TEST_FUNCTION, name), data) {
             override fun run(helper: GameTestHelper) {
                 checkSkyCut()
+                checkWingFold()
                 val first = EclipseMotion(SpellTiming.CUT.toDouble())
                 val second = EclipseMotion(SpellTiming.FOLD.toDouble())
                 val last = EclipseMotion(SpellTiming.CLOSE.toDouble())

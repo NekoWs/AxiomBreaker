@@ -46,6 +46,10 @@ internal class EclipseMotion(val age: Double) {
     val recoil = recoilAfter(.0)
     val clasp = ease((fold + 5) / 4.2)
     val consume = ease((fold - 1) / 10)
+    // The core fills the folded wings from the inside. Only expose the hot
+    // rim as the feather seams go dark, then carry their spin into the wake.
+    val wingRadius = 8.35 - 2.1 * clasp
+    val rimLight = ease((fold + 2.4) / 4.6)
     val sunrise = ease((age - SolarEclipse.START) / 26)
     val sunOpacity = 1 - ease((fold + 13) / 13)
     val sun = sunrise * sunOpacity
@@ -55,7 +59,8 @@ internal class EclipseMotion(val age: Double) {
     val skyFront = skyPosition(skyTime.coerceIn(-SKY_HALF_TIME, SKY_HALF_TIME))
     val separation = .38 * ease((cut + .5) / 2.7) + .62 * ((cut + .5) / 18.5).coerceIn(.0, 1.0)
     val compression = ease((close + 13) / 8)
-    val voidRadius = (5.7 + 1.35 * foldHit + 1.45 * consume) * clasp * (1 - compression)
+    val orbit = .12 * (fold + 9).coerceAtLeast(.0) * ease((fold + 9) / 9) + .93 * compression
+    val voidRadius = (wingRadius + .90 * consume) * clasp * (1 - compression)
     val still = compression * (1 - ease((close + 2) / 1.2))
     val descent = ease((close + 2.6) / 1.55)
     val groundStrike = ease((close + 1.05) / 1.05)
