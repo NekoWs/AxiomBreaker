@@ -21,11 +21,17 @@ void main() {
     vec2 size = vec2(textureSize(SceneColor, 0));
     vec2 uv = gl_FragCoord.xy / size;
     if (pane.x > 8.5) {
-        // material.x is zero along the incision, one at the outer edge.
+        // material.x runs from the moving ridge to the clear edge.
         vec2 gradient = vec2(dFdx(material.x), dFdy(material.x));
         vec2 n = gradient / max(0.00001, length(gradient));
         float falloff = 1.0 - smoothstep(0.0, 1.0, material.x);
         vec2 shift = (n + vec2(-n.y, n.x) * 0.56) * (0.024 * size.y * pane.y * falloff) / size;
+        if (pane.x > 9.5) {
+            vec3 wave = vec3(through(uv, shift * 1.20).r, through(uv, shift).g, through(uv, shift * 0.74).b);
+            float rim = 1.0 - smoothstep(0.0, 0.12, material.x);
+            fragColor = vec4(wave + vec3(0.18, 0.46, 0.75) * rim, pane.y * falloff);
+            return;
+        }
         vec3 split = through(uv, shift);
         float core = 1.0 - smoothstep(0.0, 0.18, material.x);
         fragColor = vec4(split + core * vec3(0.47, 0.72, 1.0), pane.y * falloff);
@@ -77,7 +83,7 @@ void main() {
     float band = pow(max(dot(axis, vec2(cos(row * 0.89), sin(row * 0.89))), 0.0), 6.0);
     body += tint * (0.11 + 0.27 * band) * (1.0 - side) + 0.09 * rib;
     body = mix(body, mix(tint, vec3(1.0), 0.45 + 0.52 * band), bevel * 0.87);
-    body += (0.48 * tint + 0.44) * crack;
+    body += (0.48 * tint + 0.44) * crack * (1.0 - smoothstep(0.6, 4.6, age));
     // The contact follows the cut across the facets. A skewed reflection
     // keeps the bevel legible while the centre is transmitting the scene.
     float front = abs(row + 0.65 * material.y - mix(-3.0, 12.0, pane.w));

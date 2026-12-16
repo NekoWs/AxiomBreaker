@@ -290,52 +290,7 @@ internal class Rupture(private val mesh: CanvasMesh) {
 
     private fun finalStar(t: Double) {
         val pinch = ease((t + 2) / 2) * (1 - ease((t - .8) / 4))
-        val core = Vec3(.0, .0, -.52)
-        spark(core, 6.9 * pinch * viewScale, GOLD)
-        if (t <= .0 || t >= 18) return
-        // The glass opens around the point of erasure. Only the returning
-        // pressure wave touches the ground.
-        val elapsed = t / 18
-        val wave = 1 - (1 - elapsed).pow(4)
-        val lift = ease((t - 4) / 14)
-        val fade = 1 - ease((t - 6) / 12)
-        val strength = viewScale * fade * ease(t / 2)
-        val radius = (1.4 + 15 * wave) * viewScale
-        for (i in 0..83) {
-            val u = (i + .5) / 84
-            val seed = sin(i * 35.451 + .8)
-            val turn = u * PI + lift * .16 * seed
-            val extent = strength * (.65 + .29 * cos(i * 7.61))
-            val fall = lift * (7.5 + 5.3 * sin(i * 2.51))
-            val depth = 1.7 * seed * wave + lift * 9 * cos(i * 15.83)
-            val light = if (i % 3 == 0) GOLD else ICE
-            val rim = radius * (.95 + .08 * lift * seed)
-            fun point(a: Double, r: Double, z: Double): Vec3 {
-                return Vec3(r * cos(a), .34 + fall + .88 * r * sin(a), depth + z - 2.8 * sin(a) * wave)
-            }
-            val half = PI / 165 * fade
-            val left = point(turn - half, rim, .0)
-            val right = point(turn + half, rim, .0)
-            val tip = point(turn + .07 * strength * cos(i * .29),
-                rim + extent * (4.2 + 2.7 * seed), 1.7 * extent)
-            val inner = point(turn - .05 * strength * seed,
-                maxOf(0.0, rim - extent * (5.1 + 2.45 * seed)), -2.2 * extent)
-            val mid = left.lerp(right, .5).add(.0, .0, -.31 * fade)
-            val ink = blend(0x10122f, 0x532e95, .5 + .5 * sin(turn * 9 + t * .51))
-            mesh.panel(tip, left, mid, mid, ink, light)
-            mesh.panel(tip, right, mid, mid, BLUE, WHITE)
-            mesh.panel(left, inner, right, mid, ink, 0x1d193e)
-            mesh.stroke(inner, right, .031 * strength, light, .104 * strength, WHITE)
-            mesh.stroke(left, right, .26 * strength, WHITE, .2 * strength, GOLD)
-            val echo = (1 - lift) * .58
-            mesh.stroke(point(turn - half, rim + echo, .0), point(turn + half, rim + echo, .0),
-                .071 * strength, light)
-            if (i % 3 == 0) spark(tip, .52 * strength, WHITE)
-            // Fine echoes of the broken arch fade into the rising feathers.
-            val dir = Vec3(cos(turn), sin(turn), .48 * seed)
-            val shard = core.add(dir.scale((.47 + .22 * seed) * radius))
-            mesh.stroke(shard, shard.add(dir.scale(1.71 * strength)), .081 * strength, GOLD, .003, WHITE)
-        }
+        if (pinch > .0) spark(Vec3.ZERO, 5.1 * pinch * viewScale, GOLD)
     }
 
     fun afterimage(elapsed: Double, ground: SealFloor) {

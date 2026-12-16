@@ -88,6 +88,16 @@ internal object GlassOptics {
             batch.add(Facet(a, b, relative(mid.add(half)), PrismMotion.Face(2, 2, 5), color, 0f, 0f))
         }
 
+        // Material 10 fades from the advancing rim to the clear inner edge.
+        fun wave(a: Vec3, b: Vec3, c: Vec3, d: Vec3, power: Double) {
+            if (power < .01) return
+            val color = ((power * 255).roundToInt() shl 24) or (10 shl 16)
+            val p = relative(a)
+            val r = relative(c)
+            batch.add(Facet(p, relative(b), r, PrismMotion.Face(1, 1, 4), color, 0f, 0f))
+            batch.add(Facet(p, r, relative(d), PrismMotion.Face(1, 4, 4), color, 0f, 0f))
+        }
+
         fun submit(triangle: PrismMotion.Triangle, face: PrismMotion.Face, petal: PrismMotion.Petal, power: Double) {
             // The side index occupies two bits of blue. Keep the upper six
             // for the position of the contact highlight along the pane.

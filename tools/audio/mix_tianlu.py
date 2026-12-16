@@ -18,15 +18,13 @@ CUES = {
 }
 FOLD = (124 - CUES["sentence"][0]) / 20
 HUSH = (143 - CUES["sentence"][0]) / 20
-GLASS_PULL = (CUES["silence"][0] - 4 - CUES["sentence"][0]) / 20
-INHALE = .12
+GLASS_HUSH = (144.5 - CUES["sentence"][0]) / 20
 # Tick, left-to-right position, and contact level relative to the strongest blade.
 PASSES = (
     (121, -.74, -4), (122.55, .39, -3), (124, -.16, 0),
     (125.37, .68, -5), (126.65, -.53, -4), (127.85, .15, -2),
     (129, -.63, -5), (130.08, .73, -4), (131.1, .25, -6),
 )
-BITES = ((137.6, .35, -2), (141, -.46, -1), (143.7, .05, 0))
 # Return lengths include the decay beyond the direct sound. The first
 # three overlap the next cue, but none can spill into the five-tick hush.
 RETURNS = {"edict": 3.45, "horizon": 4.05, "gaze": 3.72, "sentence": 2.10, "silence": 2.20}
@@ -63,6 +61,8 @@ def reflection(dry, key, glass, side):
     send = band(dry, 95, 10500)
     reflected = fftconvolve(send, vault(glass, side))[:size]
     gain = {"edict": .56, "horizon": .65, "gaze": .69, "sentence": .44, "silence": .57}[key]
+    if glass and key == "silence":
+        gain = .45
     reflected *= gain * np.linalg.norm(send) / np.linalg.norm(reflected)
     # Motion in the wings, folds and falling fragments should remain audible
     # even while the late reflections are blending together.
@@ -77,15 +77,6 @@ def reflection(dry, key, glass, side):
             layer(reflected, "shards", (.088, .18)[side], -34, speed=(.83, .54)[side],
                   length=.27, fade_out=.18)
             glass_pass(reflected, side)
-            for tick, pan, level in BITES:
-                offset = (pan if side == 1 else -pan) * 6
-                delay = (.016, .027)[side]
-                layer(reflected, "prism", glass_verdict_time(tick) + delay, -33 + level + offset,
-                      trim=.12, length=.085, fade_in=.018, fade_out=.049, low=740, high=4900)
-        elif key == "silence":
-            layer(reflected, "glints", (.51, .82)[side], -33, speed=(.87, 1.31)[side], fade_out=.6)
-            layer(reflected, "diamond", (.26, .47)[side], -35, trim=.13,
-                  speed=(.56, .84)[side], fade_out=.75)
     elif key == "gaze":
         layer(reflected, "soprano", (.14, .245)[side], -30, speed=(.996, 1.004)[side],
               low=310, high=4800, fade_in=.57, fade_out=1.23)
@@ -178,13 +169,12 @@ def ninefold(cues):
 
     glass_verdict(hits)
 
-    layer(end, "cataclysm", 0, -14, trim=.081, speed=1.08)
-    layer(end, "crack", 0, -24, speed=.51)
-    layer(end, "chandelier", 0, -19, speed=.71, fade_out=.81, high=10200)
-    layer(end, "pressure", 0, -18, speed=1.22, fade_out=1.14, high=2100)
-    layer(end, "flare", .038, -29, speed=.63, fade_out=1.51, high=7400)
-    layer(end, "chimefall", .065, -28, speed=1.17, fade_out=1.15)
-    layer(end, "glints", .74, -34, speed=1.115, fade_out=.69, high=7600)
+    layer(end, "cataclysm", 0, -13, trim=.081, speed=1.08,
+          length=.63, fade_out=.30, high=6200)
+    layer(end, "crack", 0, -24, speed=.51, length=.31, fade_out=.16, high=6700)
+    layer(end, "chandelier", .014, -25, speed=.71, length=.67, fade_out=.43, high=7600)
+    layer(end, "pressure", 0, -15, speed=1.11, length=.49, fade_out=.31, high=1400)
+    layer(end, "flare", .052, -32, speed=.63, length=1.16, fade_out=.85, high=5900)
 
 
 def glass_verdict_time(tick):
@@ -226,17 +216,8 @@ def glass_verdict(hits):
     layer(hits, "sweep", FOLD - .037, -24, trim=.35, length=.14,
           fade_in=.032, fade_out=.075, low=400, high=6800)
 
-    layer(hits, "gale", glass_verdict_time(131.3), -32, trim=1.03,
-          length=.27, fade_in=.105, fade_out=.061, low=270, high=5400)
-    for i, (tick, _, level) in enumerate(BITES):
-        at = glass_verdict_time(tick)
-        layer(hits, "sweep", at - .057, -24 + level, trim=.27 + i * .104,
-              length=.13, fade_in=.038, fade_out=.049, low=185, high=5500)
-        layer(hits, ("fracture", "ice", "crash")[i], at, -22 + level,
-              trim=(.86, .21, .088)[i], length=.083, fade_in=.009, fade_out=.055,
-              low=510, high=6200)
-        layer(hits, "pressure", at - .024, (-16, -17, -18)[i] + level, trim=.014 + i * .054,
-              length=.109, fade_in=.031, fade_out=.056, low=69, high=1170)
+    layer(hits, "gale", glass_verdict_time(131.3), -33, trim=1.03,
+          length=.53, fade_in=.075, fade_out=.42, low=290, high=4900)
 
 
 def glass_fragments(direct, tails):
@@ -260,39 +241,18 @@ def glass_fragments(direct, tails):
         layer(tails[near], take, at + .012, level - 8, trim=trim, speed=speed,
               length=length + .028, fade_in=.008, fade_out=.037, low=1020, high=5600)
 
-    # Two offset inward sweeps meet in the centre a fraction ahead of the first shear.
-    for side, (tick, trim, speed, length) in enumerate(((127.1, .105, -.90, .43),
-                                                       (128.25, .024, -1.09, .37))):
-        layer(tails[side], "shards", glass_verdict_time(tick), -33, trim=trim, speed=speed,
-              length=length, fade_in=.16, fade_out=.066, low=870, high=5300)
-    layer(direct, "fracture", glass_verdict_time(131.25), -26, trim=.86, speed=-.82,
-          length=.28, fade_in=.12, fade_out=.026, low=610, high=5000)
+    # The last contacts leave outward trails with staggered onset and a gradual decay.
+    for side, (tick, trim, speed, level) in enumerate(((131.25, .105, .90, -32),
+                                                       (132.6, .024, .83, -35))):
+        layer(tails[side], "shards", glass_verdict_time(tick), level, trim=trim, speed=speed,
+              length=.48, fade_in=.055, fade_out=.38, low=900, high=4900)
+        layer(tails[side], "glints", glass_verdict_time(tick + 1.8), level - 4, speed=speed,
+              length=.42, fade_in=.09, fade_out=.29, low=1200, high=6100)
 
-
-def glass_shear(direct):
-    for (tick, _, _), (take, trim, speed, level, weight) in zip(BITES, (
-        ("fracture", .86, .97, -24, -22),
-        ("ice", .21, 1.09, -22, -20),
-        ("crash", .088, 1.24, -18, -16),
-    )):
-        at = glass_verdict_time(tick)
-        layer(direct, take, at, level, trim=trim, speed=speed, length=.052,
-              fade_in=.002, fade_out=.035, low=1100, high=6800)
-        layer(direct, "drum", at, weight, trim=.024, speed=speed, length=.108,
-              fade_in=.002, fade_out=.067, low=58, high=320)
-
-
-def glass_intake(direct, tails):
-    # Pull the existing sound field inward after the room has been rendered.
-    # Only the dry intake reaches the centre. Leave the last 80 ms empty.
-    end = frames(GLASS_PULL + .026)
+    cutoff = frames(GLASS_HUSH)
     for bus in (direct, *tails):
-        fade(bus[:end], 0, .026)
-        bus[end:] = 0
-    layer(direct, "inrush", GLASS_PULL, -29, trim=1.31, speed=2.21, length=INHALE,
-          low=145, high=3200, fade_in=.03, fade_out=.014)
-    layer(direct, "vacuum", GLASS_PULL, -31, trim=1.51, speed=1.94, length=INHALE,
-          low=410, high=6200, fade_in=.034, fade_out=.016)
+        fade(bus[:cutoff], 0, .24)
+        bus[cutoff:] = 0
 
 
 def glass_fall(direct, tails):
@@ -301,26 +261,15 @@ def glass_fall(direct, tails):
     def at(tick):
         return (tick - strike) / 20
 
-    # Leave space after the last of the scattered fragments for the single final contact.
     for bus in (direct, *tails):
-        cut = frames(at(185))
-        fade(bus[:cut], 0, .56)
-        bus[cut:] = 0
+        cutoff = frames(at(184))
+        fade(bus[:cutoff], 0, .70)
+        bus[cutoff:] = 0
 
-    layer(direct, "fracture", at(164), -21, trim=.86, speed=1.2, length=.24,
-          fade_out=.11, low=510, high=9600)
-    layer(tails[0], "shards", at(164) + .025, -28, speed=1.07, length=.25,
-          fade_out=.12, low=790, high=8200)
-    layer(tails[1], "shards", at(164) + .064, -29, speed=.81, length=.24,
-          fade_out=.12, low=780, high=7400)
-    for tick, side, speed, level in (
-        (169, 0, 1.13, -26), (172, 1, .82, -24), (176, 0, .94, -28),
-        (179, 1, 1.22, -29), (182, 0, 1.02, -31),
-    ):
-        layer(tails[side], "ring", at(tick), level, trim=.126, speed=speed, length=.105,
-              fade_out=.061, low=940, high=9200)
-        layer(direct, "ring", at(tick), level - 9, trim=.126, speed=speed, length=.09,
-              fade_out=.05, low=720, high=7800)
+    layer(tails[0], "glints", at(167), -38, speed=.85, length=.42,
+          fade_in=.07, fade_out=.29, low=1050, high=6200)
+    layer(tails[1], "ring", at(176), -38, trim=.126, speed=.92, length=.27,
+          fade_in=.02, fade_out=.19, low=900, high=6300)
     layer(direct, "ring", at(187), -22, trim=.126, speed=1.31, length=.19,
           fade_out=.09, low=820, high=8400)
     for side, delay in enumerate((.025, .044)):
@@ -340,10 +289,8 @@ def render(prefix, arrange, name, drive):
                 impact_bass(direct, 0, .48, 126, 62, .24)
                 impact_bass(direct, FOLD, .11, 107, 73, .14)
                 glass_fragments(direct, tails)
-                glass_shear(direct)
-                glass_intake(direct, tails)
             elif key == "silence":
-                impact_bass(direct, 0, 1.19, 94, 41, .42)
+                impact_bass(direct, 0, 1.02, 112, 36, .51)
                 glass_fall(direct, tails)
         if arrange is absolution and key in ("sentence", "silence"):
             # Keep the low end in the direct source, out of the lateral returns.
@@ -364,9 +311,8 @@ def render(prefix, arrange, name, drive):
             mix[frames(HUSH):] = 0
         publish(preview, prefix + key, CUES[key][0], mix,
                 [.77 * np.tanh(drive * tail / .77) for tail in tails])
-    quiet_at = HUSH if arrange is absolution else GLASS_PULL + INHALE
-    # The 143.7 bite has only 15 ms before the intake cutoff begins, so omit it from the 150 ms comparison.
-    monitor(BUILD / (name + ".wav"), preview, strikes=(124, 137.6, 141, 148) if arrange is ninefold else (124, 148),
+    quiet_at = HUSH if arrange is absolution else GLASS_HUSH
+    monitor(BUILD / (name + ".wav"), preview, strikes=(124, 148),
             hush=(CUES["sentence"][0] / 20 + quiet_at, CUES["silence"][0] / 20))
 
 

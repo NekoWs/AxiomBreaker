@@ -140,7 +140,7 @@ internal class EdictFrames(
     private val includeEclipse: Boolean, private val tier: Int,
 ) {
     private val glass = origin.rite.glass
-    private val prism = if (glass) Prism(origin, terrain) else null
+    private val prism = if (glass) Prism(origin) else null
     private val stones = Monoliths(terrain, glass)
     private val sealFloor = SealFloor(terrain, origin.rise)
     private val sealScale = origin.sealScale(terrain)
@@ -177,7 +177,7 @@ internal class EdictFrames(
                 else Rupture(it).afterimage(age - SpellTiming.CLOSE, sealFloor)
             }
         }
-        if (prism != null && age > SpellTiming.LIFT) {
+        if (prism != null && age > SpellTiming.LIFT && age < Prism.SHOCK_END) {
             val camera = stage.cameraLocal
             stage.paint("prism", Field.IRIS, BODY, .72, pass = fading) {
                 prism.render(it, age, hypot(camera.x, camera.z))
@@ -197,9 +197,10 @@ internal class EdictFrames(
                     iris.paint("iris", Field.IRIS, BODY, ratio, .054 * (1 - void)) { Rupture(it).render(age, distance) }
                 }
             }
-            if (age in SpellTiming.CLOSE - 6.0..SpellTiming.CLOSE + 13.0) {
+            val descentStart = SpellTiming.CLOSE - (if (glass) 14.0 else 6.0)
+            if (age in descentStart..SpellTiming.CLOSE + 13.0) {
                 stage.paint("descent", Field.IRIS, BODY, .85) {
-                    if (glass) GlassDescent(it).render(age, origin.skyY, origin.focusY, sealFloor, distance)
+                    if (glass) GlassDescent(it).render(age, origin.focusY, sealFloor, distance)
                     else Descent(it).render(age, origin.skyY, origin.focusY, sealFloor, distance)
                 }
             }
@@ -209,7 +210,7 @@ internal class EdictFrames(
             } else age <= SpellTiming.CLOSE + 10.0
             if (!origin.pixel && lit) {
                 stage.paint("impact", Field.IRIS, DETAIL, pass = glow) {
-                    if (glass) GlassDescent(it).light(age, origin.skyY, origin.focusY, sealFloor, distance)
+                    if (glass) GlassDescent(it).light(age, origin.focusY, sealFloor, distance)
                     else Descent(it).light(age, origin.skyY, origin.focusY, sealFloor, distance)
                 }
             }

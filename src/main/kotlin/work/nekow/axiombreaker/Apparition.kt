@@ -309,7 +309,7 @@ internal object Apparition {
             if (time >= SpellTiming.CLOSE + 10) continue
             val focus = scene.origin.focus
             val glint = if (scene.origin.rite.glass) {
-                with(GlassMotion(time)) { maxOf(cutHit, foldHit, flash, PrismMotion.shearImpulse(time)) }
+                with(GlassMotion(time)) { maxOf(cutHit, foldHit, flash, PrismMotion.passImpulse(time)) }
             } else with(EclipseMotion(time)) { maxOf(cutHit, foldHit, flash) }
             val intensity = (11 + 4 * glint) * amount * (1 - ease((time - SpellTiming.CLOSE) / 10))
             for (entity in state.entityRenderStates) {
@@ -402,7 +402,7 @@ internal object Apparition {
         }
         if (darkness <= .0) return
         val motion = GlassMotion(time)
-        val gold = power * motion.cutHit
+        val gold = .48 * power * motion.cutHit
         val blue = power * motion.foldHit
         val pearl = power * motion.flash
         // A reflected wash along the horizon on each hit, never a full-screen flash.

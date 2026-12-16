@@ -7,17 +7,13 @@ import work.nekow.axiombreaker.glass.PrismMotion.Triangle
 import kotlin.math.*
 
 /** The engraved edges, reflection paths and optical pass all use the same vertices. */
-internal class Prism(private val origin: Manifestation, ground: GroundSurface) {
-    private val fragments by lazy {
-        PrismMotion(SpellTiming.CLOSE.toDouble(), origin.focusY, 1.0).flights(ground)
-    }
-
+internal class Prism(private val origin: Manifestation) {
     fun render(mesh: CanvasMesh, age: Double, distance: Double) {
         if (!GlassOptics.visible(origin)) return
         val motion = PrismMotion(age, origin.focusY, focusScale(distance))
         val lens = if (mesh.pixelSamples) null else GlassOptics.lens(origin)
         if (motion.m.close >= .0) {
-            falling(mesh, motion, lens)
+            shock(mesh, lens, motion.m.close, motion.center, focusScale(distance))
             return
         }
         val petals = Array(9) { motion.Petal(it) }
@@ -32,7 +28,7 @@ internal class Prism(private val origin: Manifestation, ground: GroundSurface) {
         }
         val mirrors = Array(9) { Vec3.ZERO }
         for (petal in petals) {
-            if (petal.open < .001) continue
+            if (petal.open < .001 || petal.elapsed >= PrismMotion.FADED) continue
             attack(mesh, motion, petal, history, lens)
             if (petal.separating) {
                 passage(mesh, motion, motion.Passage(petal), lens)
@@ -54,61 +50,36 @@ internal class Prism(private val origin: Manifestation, ground: GroundSurface) {
                     mesh.line(nodes[k+2], nodes[k+5], .042 * size, ICE, .016 * size, tint)
                     mesh.line(nodes[k+1], nodes[k+4], .029 * size, WHITE, .011 * size, tint)
                 }
-                val crack = petal.crack - row * .94
-                if (crack > .0) {
-                    fun split(a: Int, b: Int, progress: Double, width: Double) {
-                        if (progress <= .0) return
-                        val from = nodes[a]
-                        val to = from.lerp(nodes[b], ease(progress))
-                        val w = width * size
-                        mesh.line(from, to, w, tint, w * .45, WHITE)
-                        if (progress < 1.6) mesh.grain(to, .2 * size * sin(PI * progress / 1.6), WHITE)
-                    }
-                    split(k+1, k+4, crack, .105)
-                    if (row in 1 until STEPS - 1) {
-                        // Both diagonals end at the next row's rib, or start on this one.
-                        val root = if (row % 2 == 0) k+4 else k+1
-                        val edge = if (row % 2 == 0) k else k+3
-                        split(root, edge, crack - .86, .067)
-                        split(root, edge+2, crack - 1.18, .048)
-                    }
-                }
             }
             glint(mesh, nodes[3 * STEPS + 1], (.22 + .42 * cos(petal.angle).pow(8)) * size, tint)
         }
         reflections(mesh, motion, petals, mirrors)
-        for (cut in Shear.entries) {
-            val t = age - cut.hit
-            if (t in .0..3.2) chips(mesh, motion, lens, petals[cut.pane], t, cut)
-        }
     }
 
     private fun passage(mesh: CanvasMesh, m: PrismMotion, pass: PrismMotion.Passage, lens: GlassOptics.Lens?) {
         val p = pass.incoming
         val t = p.elapsed
-        val finish = ease((t - PrismMotion.REFORM + .56) / .56)
-        val sample = ease(t / .58) * (1 - finish)
-        if (mesh.pixelSamples && sample < 1.0) {
-            streams(mesh, m, if (finish > .0) pass.receiver else p, 1 - sample)
-        }
+        val sample = ease(t / .58)
+        if (mesh.pixelSamples && sample < 1.0) streams(mesh, m, p, 1 - sample)
         for ((k, face) in PrismMotion.faces.withIndex()) {
-            val (tri, free) = pass.piece(k)
-            val shine = free * (.5 + .5 * sin(2.31 * k + 3.8 * t))
+            val (tri, free, power) = pass.piece(k)
+            if (power < .006) continue
+            val shine = power * free * (.5 + .5 * sin(2.31 * k + 3.8 * t))
             val tint = blend(p.tint, WHITE, shine)
             if (mesh.pixelSamples) {
                 val count = (3 / mesh.spacing).roundToInt().coerceAtLeast(1)
                 for (i in 0 until count) {
                     val u = i.toDouble() / count
-                    mesh.grain(tri.a.lerp(tri.b, u), .16 * sample, tint)
-                    mesh.grain(tri.b.lerp(tri.c, u), .11 * sample, ICE)
-                    mesh.grain(tri.c.lerp(tri.a, u), .13 * sample, BLUE)
+                    mesh.grain(tri.a.lerp(tri.b, u), .16 * sample * power, tint)
+                    mesh.grain(tri.b.lerp(tri.c, u), .11 * sample * power, ICE)
+                    mesh.grain(tri.c.lerp(tri.a, u), .13 * sample * power, BLUE)
                 }
             } else {
-                pane(mesh, lens, tri, face, p, p.power)
+                pane(mesh, lens, tri, face, p, p.power * power)
                 fun edge(a: Vec3, b: Vec3, i: Int, j: Int) {
                     // Keep the original rib and bevel on the glass that is still
                     // intact. Only expose the interior edges as they tear free.
-                    val width = if (i % 3 == j % 3) .038 else .052 * free
+                    val width = power * if (i % 3 == j % 3) .038 else .052 * free
                     if (width > .001) mesh.line(a, b, width, tint, width * .36, ICE)
                 }
                 edge(tri.a, tri.b, face.a, face.b)
@@ -117,7 +88,6 @@ internal class Prism(private val origin: Manifestation, ground: GroundSurface) {
                 if (shine > .63) mesh.grain(tri.a, .22 * shine, WHITE)
             }
         }
-        glint(mesh, pass.receiver.tip, .88 * PrismMotion.impulse(t, PrismMotion.REFORM, .9), p.tint)
     }
 
     private fun pane(mesh: CanvasMesh, lens: GlassOptics.Lens?, tri: Triangle,
@@ -138,10 +108,7 @@ internal class Prism(private val origin: Manifestation, ground: GroundSurface) {
         val t = p.elapsed
         val s = m.scale * p.open
         val charge = ease((m.age - 108) / 8) * (1 - ease((t + 3) / 2))
-        if (!p.separating) {
-            val lock = PrismMotion.impulse(t, PrismMotion.REFORM, .9)
-            glint(mesh, p.tip, s * (.32 + .65 * charge + .56 * lock), p.tint)
-        }
+        if (!p.separating) glint(mesh, p.tip, s * (.32 + .65 * charge), p.tint)
         if (charge > .01) {
             // A thin sight line retracts into the point before each discharge.
             val end = p.tip.lerp(m.center, .72 * charge)
@@ -184,7 +151,7 @@ internal class Prism(private val origin: Manifestation, ground: GroundSurface) {
             }
             return
         }
-        if (history.isEmpty() || p.reversed) return
+        if (history.isEmpty()) return
         val strength = if (t >= -3) ease((t + 3) / 1.5) * (1 - ease((t + .58) / .58))
             else .56 * ease((m.age - 107) / 2) * (1 - ease((m.age - 114) / 3))
         if (strength < .01) return
@@ -211,62 +178,6 @@ internal class Prism(private val origin: Manifestation, ground: GroundSurface) {
             b = d
             point = prev.tip
         }
-    }
-
-    // A short fan of tumbling chips is thrown out across each closing seam.
-    // Give each chip the same refraction and dispersion as the pane it came from.
-    private fun chips(mesh: CanvasMesh, m: PrismMotion, lens: GlassOptics.Lens?,
-                      p: PrismMotion.Petal, t: Double, cut: Shear) {
-        val u = t / 3.2
-        val out = 1 - (1 - u).pow(3)
-        val power = 1 - ease((u - .4) / .6)
-        val s = m.scale
-        val along = Vec3(cos(cut.angle), sin(cut.angle), .0)
-        val force = 1.0 + .16 * cut.ordinal
-        val across = Vec3(-along.y, along.x, .0)
-        repeat(if (mesh.crowded) 14 else 28) { i ->
-            val seed = i * 2.4 + p.index
-            val side = if (i % 2 == 0) 1 else -1
-            val r = (.62 + (8.6 + 4.4 * sin(seed * 3.1)) * out) * side * s * force
-            val pos = m.center.add(across.scale(r)).add(along.scale(r * .43 * cos(seed)))
-                .add(.0, -u * u * 1.75 * s, r * .42 * sin(seed) - s)
-            val size = (.51 + .25 * cos(seed * 1.73)) * s * power * force
-            if (mesh.pixelSamples) {
-                mesh.grain(pos, size * .65, if (i % 3 == 0) WHITE else p.tint)
-            } else if (size > .01) {
-                val a = seed + t * side * 1.34
-                val h = Vec3(cos(a), sin(a), .38 * sin(2 * a)).scale(size)
-                val w = Vec3(-h.y, h.x, h.z).scale(.58)
-                val tri = Triangle(pos.add(h), pos.subtract(h).add(w), pos.subtract(w))
-                pane(mesh, lens, tri, PrismMotion.faces[i], p, power)
-                mesh.line(tri.a, tri.b, .072 * size, WHITE, .016 * size, p.tint)
-                mesh.grain(tri.a, .38 * size * abs(sin(a)), WHITE)
-            }
-        }
-        // Two opposed wedges of fractured glass punch out along the cut.
-        // Leave distinct gaps between facets, even at peak impact.
-        val bite = 1 - ease(t / 2.34)
-        if (bite <= .0) return
-        val front = m.center.add(.0, .0, -.78 * s)
-        for (side in -1..1 step 2) for (j in 0..5) {
-            val seed = j * 2.4 + p.index * .86 + side * .57
-            val v = (j + .71 + .23 * sin(seed * 3.2)) / 6
-            val d = side * force * s
-            val offset = cos(seed) * (.84 + 2.8 * out)
-            val pos = front.add(along.scale(d * v * (2.1 + 12.6 * out)))
-                .add(across.scale(d * offset)).add(.0, .0, d * sin(seed) * 2.2 * out)
-            val sweep = along.scale(d * bite * (1.28 + 1.82 * v + .41 * sin(seed)))
-                .add(across.scale(d * bite * (.38 * offset + .34 * sin(t * 2.8 + seed))))
-            val w = across.scale(d * (.63 - .31 * v) * bite)
-            val tip = pos.add(sweep)
-            val shoulder = pos.add(w).add(sweep.scale(.13 + .24 * cos(seed)))
-            val heel = pos.subtract(w).subtract(sweep.scale(.45 + .35 * sin(seed)))
-            val tri = Triangle(tip, shoulder, heel)
-            if (!mesh.pixelSamples) pane(mesh, lens, tri, PrismMotion.faces[j + 5], p, bite)
-            mesh.glow(tip, shoulder, tri.center, tip, p.tint, .66 * bite, .14 * bite)
-            mesh.line(shoulder, tip, .089 * s * bite, WHITE, .009 * s * bite, p.tint)
-        }
-        glint(mesh, front, 3.1 * force * s * (1 - ease(t / 1.1)), WHITE)
     }
 
     private fun streams(mesh: CanvasMesh, m: PrismMotion, p: PrismMotion.Petal, weight: Double = 1.0) {
@@ -328,64 +239,50 @@ internal class Prism(private val origin: Manifestation, ground: GroundSurface) {
         }
     }
 
-    private fun falling(mesh: CanvasMesh, m: PrismMotion, lens: GlassOptics.Lens?) {
-        val petals = Array(9) { m.Petal(it) }
-        for (shard in fragments) {
-            val t = m.age - shard.contact
-            val p = petals[shard.petal]
-            if (t >= .0) {
-                if (shard.supported && (shard.last || shard.face % 7 == 0) && t < 4.8) {
-                    val flash = 1 - ease(t / 4.8)
-                    val size = (if (shard.last) 2.2 else .56) * flash
-                    glint(mesh, shard.landing, size, p.tint)
-                    if (shard.last) {
-                        val r = .08 + 1.85 * (1 - flash)
-                        fun ring(i: Int) = shard.landing.add(r * cos(PI * i / 16), .012, r * sin(PI * i / 16))
-                        repeat(32) { i -> mesh.line(ring(i), ring(i+1), .078 * flash, p.tint, .042 * flash, WHITE) }
-                    }
-                }
-                continue
-            }
-            val tri = shard.triangle(m.age)
-            val power = shard.strength(m.age)
-            val bright = .5 + .5 * sin(shard.face * 2.31 + p.angle + m.m.close * .47)
-            val tint = blend(p.tint, WHITE, bright)
-            val size = (if (shard.last) 1.9 else .65 + .55 * bright) * (1 - ease((t + 2) / 2))
-            if (mesh.pixelSamples) {
-                for (j in 0..3) {
-                    val x = j * .25
-                    mesh.grain(tri.a.lerp(tri.b, x), .092 * size, tint)
-                    mesh.grain(tri.b.lerp(tri.c, x), .087 * size, ICE)
-                    mesh.grain(tri.c.lerp(tri.a, x), .075 * size, BLUE)
-                }
-            } else {
-                pane(mesh, lens, tri, PrismMotion.faces[shard.face], p, power)
-                mesh.line(tri.a, tri.b, .054 * size, tint, .012 * size, ICE)
-                mesh.line(tri.b, tri.c, .021 * size, ICE, .008 * size, p.tint)
-            }
-            if (shard.last && m.age > 168) {
-                val glow = ease((m.age - 168) / 10)
-                val width = .092 * size * glow
-                val tip = tri.c
-                mesh.line(tri.a, tip, width, 0x413a92, width * .65, WHITE)
-                mesh.line(tri.b, tip, width * .62, ICE, width * .24, WHITE)
-                // A slim dark core catches the light even against a daytime sky.
-                var from = tri.center
-                for (k in 1..9) {
-                    val to = shard.position(m.age - k * .53)
-                    val u = 1 - k / 10.0
-                    mesh.line(from, to, width * 1.26 * u, blend(BLUE, ICE, u), width * u, BLUE)
-                    mesh.line(from, to, width * .49 * u, WHITE, width * .31 * u, ICE)
-                    from = to
-                }
-                glint(mesh, tip, glow * (.62 + .28 * cos(t)) * size, WHITE)
-            }
-            if (shard.last || (!mesh.crowded && bright > .84)) {
-                val weight = if (shard.last) 1.0 else (bright - .84) / .16
-                glint(mesh, tri.a, .38 * size * weight, tint)
-                val trail = shard.position(m.age - if (shard.last) 2.2 else .8)
-                mesh.line(trail, tri.center, .003 * size, BLUE, .054 * size * weight, tint)
-            }
+    // The impact displaces the air around the source. Both sides of the
+    // same expanding front are visible from a profile or an overhead view.
+    private fun shock(mesh: CanvasMesh, lens: GlassOptics.Lens?, t: Double, center: Vec3, scale: Double) {
+        val n = if (mesh.crowded) 64 else 128
+        val radius = scale * (1.2 + 15.2 * (1 - (1 - t / SHOCK_TICKS).pow(3)))
+        val swell = ease(t / .86)
+        val fade = 1 - ease((t - 2.0) / (SHOCK_TICKS - 2.0))
+        val force = scale * swell * fade
+        if (force < .002) return
+        fun rim(i: Int): Vec3 {
+            val a = 2 * PI * i / n
+            val h = force * (.24 * cos(3 * a + .12 * t) + .14 * sin(7 * a))
+            return center.add(radius * cos(a), h, radius * sin(a))
+        }
+        fun inner(p: Vec3) = p.lerp(center, .22 * fade).add(.0, -.53 * force, .0)
+        var a = rim(0)
+        var d = inner(a)
+        for (i in 1..n) {
+            val b = rim(i)
+            val c = inner(b)
+            val seed = sin(i * 35.451 + .8)
+            val crest = (.70 + .30 * cos(i * 14 * PI / n - t * .3)) * force
+            val ink = if (i % 3 == 0) ICE else 0xffcc75
+            lens?.wave(a, b, c, d, crest * .76)
+            mesh.glow(a, b, c, d, ICE, .36 * crest)
+            mesh.line(a, b, .15 * crest, WHITE, .078 * crest, ink)
+
+            // Break the wave into staggered facets while the leading edge
+            // is still advancing. Each sliver is carried radially outwards.
+            val v = a.subtract(center).normalize()
+            val across = b.subtract(a).normalize()
+            val spread = (.1 + .9 * cos(i * 13.81)) * ease(t / 5)
+            val pos = a.add(v.scale(3.5 * spread)).add(.0, seed * (.31 + .61 * t) * swell, .0)
+            val point = pos.add(v.scale((2.45 + 1.8 * seed) * crest)).add(.0, (1.13 + 2.4 * seed) * crest, .0)
+            val edge = across.scale((.28 + .19 * sin(i * 11.13)) * crest)
+            val root = pos.subtract(v.scale((1.36 + 1.14 * sin(i * 3.75)) * crest))
+            val ridge = pos.add(.0, .33 * crest, .0)
+            mesh.panel(root, pos.add(edge), point, ridge, BLUE, ink)
+            mesh.panel(root, ridge, point, pos.subtract(edge), ink, WHITE)
+            mesh.line(ridge, point, .10 * crest, WHITE, .004, ink)
+            if (i % 3 == 0) mesh.grain(point, .16 * crest, WHITE)
+            if (i % 4 == 0) glint(mesh, a, crest * (.72 + .53 * seed), ink)
+            a = b
+            d = c
         }
     }
 
@@ -398,9 +295,11 @@ internal class Prism(private val origin: Manifestation, ground: GroundSurface) {
         }
     }
 
-    private companion object {
-        const val ICE = 0x99efff
-        const val BLUE = 0x313e96
-        const val WHITE = 0xfffef0
+    companion object {
+        private const val SHOCK_TICKS = 10.0
+        const val SHOCK_END = SpellTiming.CLOSE + SHOCK_TICKS
+        private const val ICE = 0x99efff
+        private const val BLUE = 0x313e96
+        private const val WHITE = 0xfffef0
     }
 }

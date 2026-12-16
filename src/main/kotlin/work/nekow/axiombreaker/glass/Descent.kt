@@ -9,35 +9,45 @@ import work.nekow.axiombreaker.ease
 import work.nekow.axiombreaker.focusScale
 import net.minecraft.world.phys.Vec3
 import kotlin.math.PI
-import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** The last ray refracts at the captive and strikes the terrain directly below.
- * Draw in the seal's unscaled local space so both joints stay on their anchors. */
+// The seal's local Y axis goes from the captive straight to the terrain.
+// Neither the light pass nor the solid column knows the position of the sky.
 internal class Descent(private val mesh: CanvasMesh) {
-    private fun source(skyY: Double) = Vec3(.0, skyY + SolarEclipse.Y * cos(SolarEclipse.PITCH),
-        SolarEclipse.DEPTH + SolarEclipse.Y * sin(SolarEclipse.PITCH))
-
-    // Additive pass for the original staff. Keep the falloff local to the
-    // advancing stroke, including where it changes direction at the captive.
-    fun light(age: Double, skyY: Double, focusY: Double, ground: SealFloor, distance: Double) {
+    fun light(age: Double, focusY: Double, ground: SealFloor, distance: Double) {
         val m = EclipseMotion(age)
         val focus = Vec3(.0, focusY, .0)
         val scale = focusScale(distance)
         fun spill(a: Vec3, b: Vec3, width: Vec3, tint: Int, power: Double) {
-            mesh.glow(a, b, b.add(width), a.add(width), tint, power)
-            mesh.glow(a, b, b.subtract(width), a.subtract(width), tint, power)
+            // A half-ellipse at either end removes the square ends of a
+            // projected strip without changing the actual column's length.
+            for (dir in -1..1 step 2) {
+                val side = width.scale(dir.toDouble())
+                mesh.glow(a, b, b.add(side), a.add(side), tint, power)
+                for (end in -1..1 step 2) {
+                    val p = if (end < 0) a else b
+                    var last = p.add(side)
+                    for (i in 1..6) {
+                        val angle = i * PI / 12
+                        val next = p.add(side.scale(cos(angle))).add(.0, -end * width.length() * .58 * sin(angle), .0)
+                        mesh.glow(p, p, last, next, tint, power)
+                        last = next
+                    }
+                }
+            }
         }
-        fun flare(center: Vec3, width: Double, height: Double, tint: Int, power: Double, angle: Double = .0) {
+        // Billboard the glow around the vertical axis, including in profile.
+        val angle = kotlin.math.atan2(mesh.eye.x, -mesh.eye.z)
+        fun flare(center: Vec3, width: Double, height: Double, tint: Int, power: Double) {
             val c = cos(angle) * scale
             val s = sin(angle) * scale
-            var last = center.add(width * c, width * s, .0)
+            var last = center.add(width * c, .0, width * s)
             for (i in 1..24) {
                 val a = i * PI / 12
                 val x = width * cos(a)
                 val y = height * sin(a)
-                val next = center.add(x * c - y * s, x * s + y * c, .0)
+                val next = center.add(x * c, y * scale, x * s)
                 val u = center.lerp(last, .34)
                 val v = center.lerp(next, .34)
                 mesh.glow(center, center, u, v, tint, power, power * .32)
@@ -60,96 +70,105 @@ internal class Descent(private val mesh: CanvasMesh) {
             }
             flare(p, 5.2, 3.3, GOLD, .82 * m.cutHit)
         }
-        if (age in 121.0..146.0) {
+        if (age in 120.72..PrismMotion.lastPass + 1.02) {
             val p = focus.add(.0, .0, -.78 * scale)
             for (i in 0..8) {
                 val hit = PrismMotion.impulse(age, PrismMotion.hitAt(i), 1.02)
                 if (hit > .0) flare(p, 3.1, 2.1, PrismMotion.tintAt(i), .58 * hit)
             }
-            for (cut in Shear.entries) {
-                val hit = PrismMotion.impulse(age, cut.hit, 1.65)
-                if (hit <= .0) continue
-                val width = 6.5 + 1.15 * cut.ordinal + 3.2 * (1 - hit)
-                flare(p, width, 2.48, PrismMotion.tintAt(cut.pane), .96 * hit, cut.angle)
-                flare(p, 3.0, 2.7, WHITE, .62 * hit)
-            }
         }
-        if (m.descent > .0) {
-            val sun = source(skyY)
-            val floor = ground.above(Vec3.ZERO)
-            val width = Vec3(3.1 * scale, .0, .0)
-            val power = (.3 + .7 * m.flash) * (1 - ease((m.close - 1) / 6))
-            spill(sun, sun.lerp(focus, m.descent), width, GOLD, .57 * power * m.descent)
-            spill(focus, focus.lerp(floor, m.groundStrike), width, GOLD, .62 * power * m.groundStrike)
-            flare(focus.add(.0, .0, -.61), 9.3, 5.8, GOLD, .87 * m.flash)
-            flare(floor, 9.4, 3.6, 0xff9231, power * m.groundStrike)
-        }
+        if (m.charge > .0) flare(focus, 4.1, 3.6, ICE, .5 * m.charge)
+        if (m.column <= .0) return
+        val floor = ground.above(Vec3.ZERO)
+        val head = m.front(focus, floor)
+        val width = Vec3(cos(angle), .0, sin(angle)).scale(scale * m.column)
+        spill(focus, head, width.scale(5.7), GOLD, .52 * m.column)
+        spill(focus, head, width.scale(2.8), WHITE, .81 * m.column)
+        flare(focus, 6.8, 4.8, GOLD, .74 * m.column)
+        flare(head, 5.3 + 8.4 * m.groundStrike, 3.9, 0xffa43a, m.column)
     }
 
-    fun render(age: Double, skyY: Double, focusY: Double, ground: SealFloor, distance: Double) {
+    fun render(age: Double, focusY: Double, ground: SealFloor, distance: Double) {
         val m = EclipseMotion(age)
-        val t = m.close
         val scale = focusScale(distance)
-        val sun = source(skyY)
         val focus = Vec3(.0, focusY, .0)
         val floor = ground.above(Vec3.ZERO)
-        val weight = scale * (.38 + .62 * m.flash) * (1 - ease((t - 1) / 6))
-        if (weight > .001) {
-            val edge = sun.lerp(focus, m.descent)
-            shaft(sun, edge, weight * m.descent, taper = false)
-            if (m.groundStrike > .0) {
-                shaft(focus, focus.lerp(floor, m.groundStrike), weight * m.groundStrike, taper = true)
-            }
-            // Paired vanes run down the ray in perspective, then snap flat at the joint.
-            for (i in 0..2) {
-                val u = ease((t + 6 - .62 * i) / 5)
-                val p = sun.lerp(focus, u)
-                val span = (6.7 - 1.35 * i) * weight * sin(PI * u)
-                if (span < .02) continue
-                for (side in -1..1 step 2) {
-                    val tip = p.add(side * span, span * (.68 + .23 * i), .0)
-                    val knee = p.add(side * span * .32, .04 * span, .0)
-                    mesh.panel(p, knee, tip, knee.add(.0, .21 * span, .0), GOLD, WHITE)
-                    mesh.line(tip, knee, .04 * weight, ICE, .25 * weight, WHITE)
-                }
-            }
-        }
-        if (t >= .0 && t < 13) backwash(t, ground, scale)
+        if (m.charge > .0) gather(m, focus, scale)
+        if (m.column > .0) shaft(m, focus, m.front(focus, floor), scale)
+        if (m.close >= .0 && m.close < 13) backwash(m.close, ground, scale)
     }
 
-    private fun shaft(start: Vec3, end: Vec3, power: Double, taper: Boolean) {
-        if (power < .001) return
-        // The view grid scans a bounding rectangle per triangle. Split long
-        // oblique strokes so a side view doesn't spend its budget on empty sky.
-        fun ray(p: Vec3, q: Vec3, from: Double, to: Double, color: Int, tip: Int) {
-            val steps = if (mesh.pixelSamples) ceil(p.distanceTo(q) / 8).toInt() else 1
-            if (steps <= 1) return mesh.line(p, q, from, color, to, tip)
-            var last = p
-            var width = from
-            var tint = color
-            for (i in 1..steps) {
-                val u = i.toDouble() / steps
-                val next = p.lerp(q, u)
-                val w = from + (to - from) * u
-                val ink = blend(color, tip, u)
-                mesh.line(last, next, width, tint, w, ink)
-                last = next
-                width = w
-                tint = ink
-            }
+    // A light pressure ring contracts around the suspended target. The
+    // centre remains open as the last free fragments drift past it.
+    private fun gather(m: EclipseMotion, focus: Vec3, scale: Double) {
+        val pinch = ease((m.close + 11) / 8.6)
+        val width = m.charge * scale
+        val radius = (6.6 - 6.28 * pinch) * scale
+        val n = if (mesh.crowded) 48 else 96
+        fun point(a: Double, r: Double, y: Double) = focus.add(cos(a) * r, y, sin(a) * r)
+        for (i in 0 until n) {
+            val a = i * 2 * PI / n
+            val b = (i + 1) * 2 * PI / n
+            val heat = .5 + .5 * cos(a * 6 + m.close * .46)
+            val w = (.06 + .25 * heat * heat) * width
+            val p = point(a, radius, .0)
+            val q = point(b, radius, .0)
+            val y = (.14 + .38 * heat) * width
+            mesh.line(p, q, w, if (i % 3 == 0) GOLD else ICE, w, WHITE)
+            mesh.glow(p, q, q.add(.0, y, .0), p.add(.0, y, .0), ICE, .56 * m.charge)
+            val u = (i * .61803399 + .095 * m.close).mod(1.0)
+            val height = (u - 1) * (1 - u) * (3.2 + 2.3 * cos(2.42 * i)) * scale
+            val dust = point(a, radius * (.22 + .78 * u), height)
+            mesh.grain(dust, .17 * width * sin(u * PI), if (i % 4 == 0) GOLD else WHITE)
         }
-        val wide = 1.44 * power
-        val thin = .41 * power
-        val a = if (taper) wide else thin
-        val b = if (taper) thin else wide
-        ray(start, end, a, b, WHITE, WHITE)
-        for (side in -1..1 step 2) {
-            val near = start.add(side * a * .88, .0, .0)
-            val far = end.add(side * b * .88, .0, .0)
-            ray(near, far, a * .29, b * .29, GOLD, WHITE)
-            val middle = near.lerp(far, .56).add(side * power, .0, .0)
-            ray(near, middle, .0, .12 * power, ICE, GOLD)
-            ray(middle, far, .12 * power, .0, GOLD, ICE)
+    }
+
+    // A continuous, fluted column. Every cross section shares the same X/Z
+    // centre. The waist flashes open on impact and collapses from the outside.
+    private fun shaft(m: EclipseMotion, top: Vec3, bottom: Vec3, scale: Double) {
+        val w = m.column * scale
+        val pulse = ease((m.close + .4) / .7) * (1 - ease((m.close - .7) / 3.6))
+        val n = if (mesh.crowded || mesh.pixelSamples) 12 else 24
+        val radius = w * (1.06 + .76 * pulse)
+        val shoulder = top.lerp(bottom, .08)
+        val skirt = bottom.lerp(top, .32 * (1 - m.groundStrike))
+        mesh.line(top, shoulder, .03 * w, WHITE, radius * 1.46, WHITE)
+        mesh.line(shoulder, skirt, radius * 1.46, WHITE, radius * 1.75, WHITE)
+        if (m.groundStrike < 1.0) mesh.line(skirt, bottom, radius * 1.75, WHITE, .02 * w, WHITE)
+        for (i in 0 until n) {
+            val a = 2 * PI * i / n
+            val b = 2 * PI * (i + 1) / n
+            val ripple = cos(7 * a + m.close * .38)
+            val color = if (i % 3 == 0) ICE else GOLD
+            val u = Vec3(cos(a), .0, sin(a))
+            val v = Vec3(cos(b), .0, sin(b))
+            val s = radius * (.87 + .26 * ripple)
+            val e = radius * (.88 + .54 * pulse + .13 * ripple)
+            val root = shoulder.add(u.scale(s))
+            val root2 = shoulder.add(v.scale(s))
+            val foot = skirt.add(u.scale(e))
+            val foot2 = skirt.add(v.scale(e))
+            mesh.panel(top, top, root2, root, color, WHITE)
+            mesh.panel(root, root2, foot2, foot, WHITE, blend(WHITE, color, .32 + .28 * ripple))
+            if (m.groundStrike < 1.0) mesh.panel(foot, foot2, bottom, bottom, WHITE, ICE)
+            mesh.line(root, foot, .076 * w, color, .18 * w, WHITE)
+            // A short starburst at the source makes the instant of release
+            // visible in profile as well as from the caster's side.
+            val flash = w * (1 - ease((m.close - .2) / 2.4))
+            if (flash > .01) {
+                val reach = (if (i % 3 == 0) 5.35 else 2.85) + 1.3 * ripple
+                val point = top.add(u.scale(reach * flash)).add(.0, (.46 + 1.55 * ripple) * flash, .0)
+                val base = top.add(u.scale(.64 * flash))
+                val side = Vec3(-u.z, .0, u.x).scale(.43 * flash)
+                mesh.panel(base, base.add(side), point, base.add(.0, .41 * flash, .0), WHITE, color)
+                mesh.line(base, point, .24 * flash, WHITE, .003, color)
+            }
+            // Narrow descending caustics remain parallel even from behind.
+            val d = u.scale(radius * (1.45 + .41 * sin(5 * a)))
+            val t = (i * .618034 + .31 * m.close).mod(1.0)
+            val end = shoulder.lerp(skirt, t).add(d)
+            val start = shoulder.lerp(skirt, maxOf(.0, t - .46)).add(d)
+            mesh.line(start, end, .002, color, .17 * w * sin(PI * t), WHITE)
         }
     }
 
@@ -162,11 +181,15 @@ internal class Descent(private val mesh: CanvasMesh) {
         repeat(count) { i ->
             val a = i * 2 * PI / count
             val noise = sin(i * 53.17)
-            val height = (if (i % 4 == 0) 5.4 else 2.5) * (1 + .36 * noise) * energy
+            val height = (if (i % 4 == 0) 6.4 else 2.5) * (1 + .46 * noise) * energy
             val p = Vec3(cos(a), .0, sin(a))
             val foot = ground.above(p.scale(radius * (.51 + .12 * noise)))
             val tip = ground.above(p.scale(radius)).add(.0, height, .0)
             val color = if (i % 4 == 0) GOLD else ICE
+            val side = Vec3(-p.z, .0, p.x).scale(energy * (.33 + .19 * noise))
+            val ridge = foot.lerp(tip, .26).add(p.scale(.68 * energy))
+            mesh.panel(foot, foot.add(side), tip, ridge, GOLD, WHITE)
+            mesh.panel(foot, ridge, tip, foot.subtract(side), WHITE, color)
             mesh.line(foot, tip, (.24 + .12 * noise) * energy, WHITE, .0, color)
             mesh.grain(tip, .17 * energy, color)
         }

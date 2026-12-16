@@ -164,7 +164,7 @@ internal class Omens private constructor(private val pixel: Boolean) : EdictOmen
     private val returnToSky = layer(dust(1180, ivory, azure, gold, white), 35, sparks(3), mapOf(
         "phase" to "i*2.399963", "release" to "min(1,max(0,(age-9*u)/25))",
         "dx" to "(12.7+19*u+25*release)*cos(phase+0.41*release)",
-        "dy" to "12.6+(12.7+19*u)*sin(phase)*(0.1+release)+release*release*(13+28*u)",
+        "dy" to "12.6+(12.7+19*u+25*release)*sin(phase+0.41*release)+release*release*(7+14*u)",
         "dz" to "-6+10*sin(i*8.2)+release*(i%23-10)"
     ), projection + mapOf(
         "scale" to scale("0.62+0.38*sin(i*4.246)", 3.3), "color.a" to "sin(release*3.14159)"
@@ -189,21 +189,15 @@ internal class Omens private constructor(private val pixel: Boolean) : EdictOmen
         "scale" to scale("0.27+0.17*cos(i*11.71)", 2.1), "color.a" to "min(1,age/3)*min(1,(18-age)/7)"
     ))
 
-    private fun byShear(value: (Shear) -> Double) = Shear.entries.joinToString("+") {
-        "${value(it)}*max(0,1-abs(beat-${it.ordinal}))"
-    }
-
-    // Three short sprays of dust at the closing seams, without a ribbon trail.
+    // Only the outgoing glass sheds motes. They drift upward with the
+    // individual faces and are gone before the main column ignites.
     private val splinters = layer(dust(if (pixel) 96 else 156, white, azure, gold, Color.ofInt(193, 132, 255)),
-        SpellTiming.CLOSE - SpellTiming.FOLD, tint(.16f, .54f), mapOf(
-        "beat" to "i%3",
-        "start" to byShear { it.hit - SpellTiming.FOLD },
-        "t" to "min(1,max(0,(age-start)/3.8))",
-        "fan" to byShear { it.angle + Math.PI / 2 }, "phase" to "fan+0.42*sin(2.62*i)",
-        "r" to "(1-2*(i%2))*(1.2+u*9.6)*(1-(1-t)*(1-t))",
-        "dx" to "r*cos(phase)", "dy" to "r*sin(phase)-1.3*t*t", "dz" to "r*0.37*sin(i*0.63)"
+        20, tint(.16f, .54f), mapOf(
+        "t" to "min(1,max(0,(age-6*u)/14))", "phase" to "2.39996*i",
+        "r" to "(5+10*u)*(1-(1-t)*(1-t)*(1-t))",
+        "dx" to "r*cos(phase)", "dy" to "0.71*r*sin(phase)+4*t*t", "dz" to "r*0.44*sin(i*1.53)"
     ), local + mapOf(
-        "scale" to scale("0.22+0.11*sin(i*3.26)", 1.7), "color.a" to "min(1,6*t)*(1-t)"
+        "scale" to scale("0.16+0.08*sin(i*3.26)", 1.7), "color.a" to "min(1,6*t)*(1-t)*(1-t)"
     ))
 
     private val lastLight = layer(dust(58, white, azure, ivory), 35, tint(.89f, .39f, true), mapOf(
@@ -214,15 +208,13 @@ internal class Omens private constructor(private val pixel: Boolean) : EdictOmen
         "scale" to scale("0.76+0.27*sin(i+age*0.21)", 1.36), "color.a" to "0.29*(1-progress)*(1-progress)"
     ))
 
-    private val corona = layer(dust(523, ivory, azure, gold), 20, sparks(1), mapOf(
-        "arch" to "u*3.14159", "wave" to "1-(1-progress)*(1-progress)*(1-progress)*(1-progress)",
-        "radius" to "(14.7+1.77*sin(i*6.38))*wave",
-        "drift" to "max(0,(age-5)/15)",
-        "dx" to "radius*cos(arch)+drift*3.5*sin(17*i)",
-        "dy" to "0.48+radius*0.87*sin(arch)+drift*drift*(8+6*sin(i*4.53))",
-        "dz" to "1.62*sin(i*35.451)-2.8*wave*sin(arch)+drift*5*sin(i)"
-    ), local + mapOf(
-        "scale" to scale("0.26+0.12*sin(i*0.71)", 2.32), "color.a" to "0.59*sin(progress*3.14159)"
+    private val plume = layer(dust(523, ivory, azure, gold), 20, sparks(1), mapOf(
+        "a" to "i*2.39996", "flight" to "progress*(2-progress)",
+        "radius" to "(2.5+13*u)*flight", "lift" to "(3.4+11*(1-u)+2.4*sin(4.53*i))"
+    ), mapOf(
+        "pos.x" to "radius*cos(a)", "pos.z" to "radius*sin(a)",
+        "pos.y" to "0.4+lift*4*progress*(1-progress)+progress*progress*(1+u*3)",
+        "scale" to scale("0.26+0.12*sin(i*0.71)", 2.32), "color.a" to "min(1,age/2)*(1-progress)*(1-progress)"
     ))
 
     private val hush = layer(dust(620, ivory, azure, white), 34, sparks(1), mapOf(
@@ -260,7 +252,8 @@ internal class Omens private constructor(private val pixel: Boolean) : EdictOmen
     override fun invert(level: ServerLevel, scene: Manifestation) = play(level, scene.focus, splinters.orient(scene.forward))
 
     override fun collapse(level: ServerLevel, scene: Manifestation, scale: Double) {
-        play(level, scene.focus, lastLight, corona.orient(scene.forward))
+        play(level, scene.focus, lastLight)
+        play(level, scene.center, plume)
         play(level, scene.center.add(.0, scene.rise, .0), hush.copy(variables = mapOf("field" to scale)))
         play(level, scene.sky, returnToSky.orient(scene.forward))
     }

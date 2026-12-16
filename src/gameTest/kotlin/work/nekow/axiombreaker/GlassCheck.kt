@@ -46,7 +46,6 @@ object GlassCheck {
                 checkPayload()
                 checkMotion()
                 checkBlades()
-                checkReassembly()
                 checkFracture()
                 checkCasts(helper)
             }
@@ -96,25 +95,36 @@ object GlassCheck {
         check(ready.lock == 1.0 && ready.cutFront > .0 && first.cutFront < .0 && first.cutTail > .0)
         check(EclipseMotion(SpellTiming.FOLD - 5.0).thrust == .0)
         check(second.thrust == 1.0 && EclipseMotion(SpellTiming.FOLD + 8.0).thrust == .0)
-        fun star(offset: Double) = EclipseMotion(SpellTiming.CLOSE + offset)
-        check(star(-6.0).descent == .0 && star(-2.0).remaining == .0)
-        check(star(-1.0).descent == 1.0 && star(-1.0).groundStrike < 1.0)
-        check(last.groundStrike == 1.0 && SpellTiming.waveRadius(.0) == 1.5)
-        for (step in -24..0) {
-            val motion = star(step / 4.0)
-            check(motion.groundStrike == .0 || motion.descent == 1.0)
-            check((motion.groundStrike == 1.0) == (motion.close == .0))
+        check(first.rimPulse == 1.0 && first.rimTravel > .0)
+        check(EclipseMotion(SpellTiming.CUT + 10.0).rimPulse == .0)
+        fun strike(offset: Double) = EclipseMotion(SpellTiming.CLOSE + offset)
+        check(strike(-6.0).charge > .8 && strike(-2.5).remaining == .0)
+        check(strike(-2.5).column == .0 && strike(-1.0).column == 1.0)
+        check(last.groundStrike == 1.0 && last.column == 1.0 && SpellTiming.waveRadius(.0) == 1.5)
+        check(last.echo == .0 && strike(3.0).echo == 1.0 && strike(18.0).echo == .0)
+        check(strike(7.0).column == .0)
+        // Axial travel begins at the suspended target, irrespective of the
+        // terrain height. No section of the descent can connect to the sky.
+        for (height in listOf(.24, 3.24, 17.24)) {
+            val focus = Vec3(.0, height + 12.16, .0)
+            val floor = Vec3(.0, height, .0)
+            var previous = focus
+            for (step in -96..0) {
+                val motion = strike(step / 12.0)
+                val front = motion.front(focus, floor)
+                check(front.x == .0 && front.z == .0 && front.y <= previous.y && front.y >= height - 1e-8)
+                if (motion.column == .0) check(front == focus)
+                check((motion.groundStrike == 1.0) == (motion.close == .0))
+                previous = front
+            }
+            check(previous.distanceTo(floor) < 1e-8)
         }
-        check(star(-4.0).starSpan == .0 && star(-2.0).starSpan in 1.0..last.starSpan)
-        check(last.starSpan >= 100.0 && star(5.0).starSpan == last.starSpan)
-        check(star(10.0).starSpan in 1.0..last.starSpan && star(17.0).starSpan == .0)
-        check(star(17.0).starCore > .0 && star(20.0).starCore == .0)
         for (offset in listOf(-1.0, -.5, .0, .5, 1.0)) {
             val slash = EclipseMotion(SpellTiming.CUT + offset)
             val fold = EclipseMotion(SpellTiming.FOLD + offset)
             check(slash.cutHit > .94 && slash.sweep > .94)
             check(fold.foldHit > .94 && fold.thrust > .94)
-            check(star(offset).flash > .94)
+            check(strike(offset).flash > .94)
         }
     }
 
@@ -145,27 +155,14 @@ object GlassCheck {
             }
             val exit = blade(impact + 2.15)
             check(along(exit.tip) < along(exit.tail) && along(exit.tail) < -1.5) { "Early turn on pane $i" }
-            val rebuilt = blade(impact + PrismMotion.REFORM)
-            check(rebuilt.reversed && rebuilt.axis.dot(held.axis) < -.66 && along(rebuilt.tip) < -1) {
-                "Pane $i did not reform facing the target"
-            }
-            val clamp = blade(143.7)
-            // The return crosses in a different plane from the outward pass.
-            val closing = clamp.tip.subtract(clamp.tail).normalize()
-            check(clamp.tip.subtract(focus).dot(closing) > 4.0) { "Short clamp on pane $i" }
-            check(clamp.tail.subtract(focus).dot(closing) < .9) { "Overrun on pane $i" }
-            check(clamp.tip.distanceTo(blade(144.12).tip) < 1e-8)
-            check(blade(147.95).tail.distanceTo(blade(148.0).tail) > .05)
-            // The incoming and rebuilt poses are continuous while intact.
-            // checkReassembly follows individual vertices between the two.
-            for (tick in 105 * 3..SpellTiming.CLOSE * 3) {
+            // Once contact begins the render path follows separate facets.
+            for (tick in 105 * 3..(impact * 3).toInt()) {
                 val age = tick / 3.0
                 val pose = blade(age)
                 val prev = blade(age - 1.0 / 3)
-                if (pose.separating || prev.separating) continue
+                check(!pose.separating)
                 check(pose.axis.dot(prev.axis) > .90) { "Snap turn on pane $i at $age" }
-                val limit = if (pose.reversed) 4.6 else 2.6
-                check(pose.tip.distanceTo(prev.tip) < limit) { "Jump on pane $i at $age" }
+                check(pose.tip.distanceTo(prev.tip) < 2.6) { "Jump on pane $i at $age" }
                 if (age >= 118) check(PrismMotion(age, focus.y, .14).Petal(i).tip.distanceTo(pose.tip) < 1e-8)
                 check(pose.tip.y > 0 && pose.tail.y > 0) { "Under floor $i at $age" }
                 check(pose.tip.distanceTo(pose.tail) > 3.5) { "Short pane $i at $age" }
@@ -180,114 +177,51 @@ object GlassCheck {
                 }
             }
         }
-        fun shear(a: Int, b: Int, at: Double) {
-            val hit = frame(at)
-            val tip = hit.Petal(a).tip
-            val shaft = tip.subtract(hit.Petal(a).tail)
-            val normal = Vec3(-shaft.y, shaft.x, .0).normalize()
-            fun side(age: Double, index: Int) = frame(age).Petal(index).tip.subtract(focus).dot(normal)
-            check(hit.Petal(a).axis.dot(hit.Petal(b).axis) < -.99)
-            check(side(at, a) * side(at, b) < -.8) { "Insufficient clearance on panes $a/$b" }
-            for (i in listOf(a, b)) {
-                val edge = hit.Petal(i)
-                check(side(at - 1.9, i) * side(at, i) < -1) { "Pane $i did not shear across the seam" }
-                val before = frame(at - .5).Petal(i).tip
-                val after = frame(at + 2).Petal(i).tip
-                check(edge.tip.distanceTo(before) > 3.1) { "Soft cut on pane $i" }
-                check(edge.tip.distanceTo(frame(at + .45).Petal(i).tip) < .35) { "Lost bite on pane $i" }
-                // After the bite the blade must follow through, never reset to its waiting pose.
-                check(after.subtract(edge.tip).dot(edge.tip.subtract(before)) > 2) { "Pane $i reversed on the seam" }
-            }
-        }
-        shear(0, 2, 137.6)
-        shear(7, 5, 138.03)
-        shear(3, 6, 141.0)
-        shear(1, 8, 141.43)
-        val pin = frame(143.7).Petal(4)
-        check(pin.tip.y - frame(143.2).Petal(4).tip.y > 3.2)
-        check(pin.tip.y > focus.y + 5 && pin.tail.y < focus.y - 1)
-        for (i in 0..8) if (i != 4) {
-            val jaw = frame(143.7).Petal(i)
-            val compressed = frame(146.8).Petal(i)
-            check(compressed.tip.distanceTo(focus) < .6 * jaw.tip.distanceTo(focus))
-        }
     }
 
-    private fun checkReassembly() {
+    private fun checkFracture() {
         val faces = PrismMotion.faces
         check(faces.size == 32)
         for (i in 0..8) {
             fun passage(elapsed: Double): PrismMotion.Passage {
                 val frame = PrismMotion(PrismMotion.hitAt(i) + elapsed, 12.4, 1.0)
-                return frame.Passage(frame.Petal(i, reversed = false))
+                return frame.Passage(frame.Petal(i))
             }
             val contact = passage(.0)
             val departing = passage(.83)
-            val scattered = passage(2.92)
-            val gathering = passage(5.33)
-            val locked = passage(PrismMotion.REFORM)
-            check(departing.piece(0).free > .2 && departing.piece(31).free == .0)
-            check(gathering.piece(0).free > .0 && gathering.piece(31).free == .0)
-            check(faces.indices.all { scattered.piece(it).free > .7 })
+            val scattered = passage(3.8)
             val aim = contact.incoming.tip.subtract(contact.incoming.tail).normalize()
+            check(departing.piece(0).free > .2 && departing.piece(31).free == .0)
             val positions = faces.indices.map { scattered.piece(it).triangle.center }
             check(positions.all { it.subtract(contact.incoming.tip).dot(aim) > 1.0 })
-            check(positions.count { it.distanceTo(scattered.piece(0).triangle.center) > 2 } >= 12)
+            check(positions.count { it.distanceTo(positions.first()) > 2 } >= 12)
             for ((k, face) in faces.withIndex()) {
                 check(contact.piece(k).triangle == face.triangle(contact.source))
-                check(locked.piece(k).triangle == face.triangle(locked.receiver.nodes()))
+                check(scattered.piece(k).free == 1.0)
             }
             var previous = contact
-            for (step in 1..75) {
+            for (step in 1..(PrismMotion.FADED * 12).toInt()) {
                 val t = step / 12.0
                 val now = passage(t)
+                check(now.incoming.separating)
                 for (k in faces.indices) {
-                    val tri = now.piece(k).triangle
-                    val prev = previous.piece(k).triangle
-                    check(tri.b.subtract(tri.a).cross(tri.c.subtract(tri.a)).lengthSqr() > 1e-8) {
-                        "Collapsed facet $i/$k at $t"
+                    val piece = now.piece(k)
+                    val prior = previous.piece(k)
+                    check(piece.power in .0..prior.power && piece.free >= prior.free)
+                    if (t == PrismMotion.FADED) check(piece.power == .0)
+                    if (piece.power < .006) continue
+                    val tri = piece.triangle
+                    val prev = prior.triangle
+                    if (piece.power > .1) {
+                        check(tri.b.subtract(tri.a).cross(tri.c.subtract(tri.a)).lengthSqr() > 1e-9)
                     }
+                    if (t >= 3.0) check(tri.center.distanceTo(contact.incoming.tip) > 2.0)
                     check(minOf(tri.a.y, tri.b.y, tri.c.y) > 0) { "Buried facet $i/$k at $t" }
                     val stepSize = maxOf(prev.a.distanceTo(tri.a), prev.b.distanceTo(tri.b), prev.c.distanceTo(tri.c))
                     check(stepSize < .86) { "Facet $i/$k jumped $stepSize at $t" }
                 }
                 previous = now
             }
-        }
-    }
-
-    private fun checkFracture() {
-        val floor = object : GroundSurface {
-            override fun peak(radius: Double) = 3.0
-            override fun floorAt(local: Vec3, radius: Double, bottom: Double, feather: Double) =
-                if (local.x < -5) bottom else if (local.z < -1) 3.0 else .0
-        }
-        val release = SpellTiming.CLOSE.toDouble()
-        val start = PrismMotion(release, 15.4, 1.0)
-        val before = PrismMotion(release - .05, 15.4, .14)
-        val flights = start.flights(floor)
-        check(flights.size == 9 * 32)
-        check(flights.count { it.last } == 1 && flights.any { !it.supported })
-        check(flights.single { it.last }.landing == Vec3(.0, 3.065, -3.2))
-        check(flights.filter { it.contact > 184 }.single().contact == 187.0)
-        check((0..8).map { start.Petal(it).angle }.distinct().size == 9)
-        fun close(a: Vec3, b: Vec3) = check(a.distanceTo(b) < 1e-8) { "$a != $b" }
-        for (flight in flights) {
-            val face = PrismMotion.faces[flight.face]
-            val original = face.triangle(start.Petal(flight.petal).nodes())
-            val previous = face.triangle(before.Petal(flight.petal).nodes())
-            val first = flight.triangle(release)
-            val next = flight.triangle(release + .0001)
-            close(original.a, first.a)
-            close(original.b, first.b)
-            close(original.c, first.c)
-            check(first.b.subtract(first.a).cross(first.c.subtract(first.a)).lengthSqr() > 1e-9)
-            val incoming = original.a.subtract(previous.a).scale(20.0)
-            val outgoing = next.a.subtract(first.a).scale(10000.0)
-            check(incoming.distanceTo(outgoing) < .002) { "Lost momentum on $face" }
-            close(flight.position(flight.contact), flight.landing)
-            check(flight.strength(release) == 1.0 && flight.strength(flight.contact) == .0)
-            check(flight.contact < SpellTiming.END)
         }
     }
 
