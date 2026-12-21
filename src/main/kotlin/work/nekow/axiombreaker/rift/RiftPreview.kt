@@ -45,7 +45,7 @@ internal class RiftPreview(val id: Long, val forward: LongArray, val backward: L
                 rowChanges(row, step, { moves.add(it) }, { air.add(it) })
             }
             for (column in job.faults) {
-                if (visible(column.first().pos)) for (part in column) air.add(part.pos.asLong())
+                if (visible(column.first().pos)) for (part in column) part.each { air.add(it.pos.asLong()) }
             }
             if (air.isEmpty()) return null
             job.previewChunks[viewer] = chunks
@@ -65,7 +65,11 @@ internal class RiftPreview(val id: Long, val forward: LongArray, val backward: L
         inline fun rowChanges(row: List<Part>, step: BlockPos, move: (Long) -> Unit, clear: (Long) -> Unit) {
             var target = row.first().pos.offset(step)
             for ((i, part) in row.withIndex()) {
-                if (i == 0 || row[i - 1].state !== part.state) move(target.asLong())
+                if (i == 0 || row[i - 1].state !== RiftMove.arrival(part)) move(target.asLong())
+                for (layer in part.cover) {
+                    if (part.carries(layer)) move(layer.pos.offset(step).asLong())
+                    clear(layer.pos.asLong())
+                }
                 target = part.pos
             }
             clear(target.asLong())

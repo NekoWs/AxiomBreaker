@@ -10,6 +10,7 @@ import kotlin.math.roundToInt
 internal class SlipPlane(val cut: RiftPlane) {
     val normal = if (cut.reverseBank) cut.normal.reverse() else cut.normal
     private val underside = -.5 * maxOf(abs(normal.x), abs(normal.y), abs(normal.z)) - 1e-6
+    private val separation: Double
     val step: BlockPos
     val opposite: BlockPos
 
@@ -18,6 +19,13 @@ internal class SlipPlane(val cut: RiftPlane) {
         val shift = along.scale(11.0).add(normal.scale(6.0))
         step = BlockPos(shift.x.roundToInt(), shift.y.roundToInt(), shift.z.roundToInt())
         opposite = BlockPos(-step.x, -step.y, -step.z)
+        separation = step.x * normal.x + step.y * normal.y + step.z * normal.z
+    }
+
+    // No translated bank can arrive between these two final planes.
+    fun inGap(pos: BlockPos): Boolean {
+        val d = Vec3.atCenterOf(pos).subtract(cut.eye).dot(normal) - underside
+        return d >= -separation && d < separation
     }
 
     fun stepAt(pos: BlockPos) =

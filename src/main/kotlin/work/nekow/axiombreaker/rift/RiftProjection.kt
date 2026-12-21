@@ -14,9 +14,11 @@ import net.minecraft.client.renderer.chunk.SectionRenderDispatcher.RenderSection
 import net.minecraft.core.BlockPos
 import net.minecraft.core.Direction
 import net.minecraft.core.SectionPos
+import net.minecraft.tags.BlockTags
 import net.minecraft.util.Util
 import net.minecraft.world.level.LightLayer
 import net.minecraft.world.level.block.Blocks
+import net.minecraft.world.level.block.SnowyBlock
 import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.chunk.LevelChunk
 import net.minecraft.world.level.chunk.PalettedContainer
@@ -157,7 +159,12 @@ internal object RiftProjection {
                 val section = patch ?: continue
                 val before = section.chunk.getBlockState(pos)
                 if (before.hasBlockEntity()) continue
-                val after = if (sourceOffset == null) air else level.getBlockState(pos.offset(sourceOffset))
+                val source = sourceOffset?.let { pos.offset(it) }
+                var after = if (source == null) air else level.getBlockState(source)
+                if (source != null && after.block is SnowyBlock && after.getValue(SnowyBlock.SNOWY) &&
+                    level.getBlockState(source.above()).`is`(BlockTags.SNOW) &&
+                    positions.binarySearch(pos.above().asLong()) < 0)
+                    after = after.setValue(SnowyBlock.SNOWY, false)
                 if (after === before || after.hasBlockEntity() || sourceOffset != null && after.isAir) continue
                 section.add(Cell(pos, before, after))
                 SectionPos.aroundAndAtBlockPos(pos) { cut.touched.add(it) }

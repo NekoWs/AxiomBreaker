@@ -43,7 +43,21 @@ internal object RiftTerrain {
     private const val LIFETIME = 80L
     private var serial = 0L
 
-    class Part(val pos: BlockPos, val state: BlockState)
+    class Part(val pos: BlockPos, val state: BlockState) {
+        // Snow, plants and loose sediment belong to their support, even if
+        // the blade passes between the two. Only the support chooses a bank.
+        var cover: List<Part> = emptyList()
+        var carry = false
+        var waterAtTarget: BlockState? = null
+        var sever = false
+        val cost get() = 1 + cover.size
+        fun carries(layer: Part) = carry && layer.state.fluidState.isEmpty
+
+        inline fun each(action: (Part) -> Unit) {
+            action(this)
+            for (layer in cover) action(layer)
+        }
+    }
 
     internal class Slice(
         val caster: ServerPlayer, val hand: InteractionHand, val staff: ItemStack,
@@ -181,8 +195,8 @@ internal object RiftTerrain {
             for ((viewer, chunks) in job.previewChunks) {
                 if (!chunks.get(ChunkPos.pack(failed.pos))) continue
                 val revoked = record(job, viewer)
-                revoked.add(failed.pos.asLong())
-                for (part in remainder) revoked.add(part.pos.asLong())
+                failed.each { revoked.add(it.pos.asLong()) }
+                for (part in remainder) part.each { revoked.add(it.pos.asLong()) }
             }
         }
 
@@ -225,24 +239,32 @@ internal object RiftTerrain {
                 // Open the entire seam before going deeper. A veto seals
                 // this column, including all of the rock underneath it.
                 if (job.faults.isNotEmpty() && (job.dig || job.rows.isEmpty())) {
-                    val column = job.faults.removeFirst()
+                    val column = job.faults.first()
+                    val cost = column.first().cost
+                    if (cost > budget || 2 * cost > writes) {
+                        budget = 0
+                        break
+                    }
+                    job.faults.removeFirst()
                     val part = column.removeFirst()
                     if (RiftMove.fracture(level, job, part, charge)) {
                         if (column.isNotEmpty()) job.faults.addLast(column)
                     } else rejected.column(job, part, column)
-                    share--
-                    budget--
+                    share -= cost
+                    budget -= cost
                     job.dig = false
                     continue
                 }
                 val row = job.rows.first()
-                if (row.size > budget || 2 * (row.size + 1) > writes) {
+                val cost = row.sumOf { it.cost }
+                val maxWrites = row.size + 1 + 2 * (cost - row.size)
+                if (cost > budget || 2 * maxWrites > writes) {
                     budget = 0
                     break
                 }
                 job.rows.removeFirst()
-                budget -= row.size
-                share -= row.size
+                budget -= cost
+                share -= cost
                 if (RiftMove.commit(level, job, row, charge) == 0) rejected.row(job, row)
                 job.dig = true
             }

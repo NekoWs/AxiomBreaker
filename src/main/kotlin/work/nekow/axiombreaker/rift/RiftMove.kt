@@ -11,6 +11,7 @@ import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.CarvedPumpkinBlock
 import net.minecraft.world.level.block.FallingBlock
 import net.minecraft.world.level.block.GameMasterBlock
+import net.minecraft.world.level.block.SnowyBlock
 import net.minecraft.world.level.block.SpongeBlock
 import net.minecraft.world.level.block.TntBlock
 import net.minecraft.world.level.block.piston.PistonBaseBlock
@@ -24,8 +25,7 @@ import net.neoforged.neoforge.event.EventHooks
 import work.nekow.axiombreaker.rift.RiftTerrain.Part
 import work.nekow.axiombreaker.rift.RiftTerrain.Slice
 
-/** A whole row is a permutation of block states and one empty space.
- * Never delete a source while waiting on a later tick or a client animation. */
+/** Commit a whole row and its attached layers in one transaction. */
 internal object RiftMove {
     private val air = Blocks.AIR.defaultBlockState()
     private val faces = Direction.entries
@@ -49,13 +49,30 @@ internal object RiftMove {
 
     fun movable(level: ServerLevel, pos: BlockPos, state: BlockState): Boolean {
         if (!material(level, pos, state) || state.block is FallingBlock) return false
-        if (state.`is`(BlockTags.LEAVES)) return true
+        if (state.`is`(BlockTags.LEAVES) || state.`is`(Blocks.POWDER_SNOW)) return true
         if (state.pistonPushReaction == PushReaction.POPPED) return false
         return state.isCollisionShapeFullBlock(level, pos) || state.`is`(BlockTags.SLABS) || state.`is`(BlockTags.STAIRS) ||
             state.`is`(BlockTags.FENCES) || state.`is`(BlockTags.WALLS) ||
             state.`is`(Tags.BlockItems.GLASS_PANES.block()) || state.`is`(BlockTags.BARS) ||
             state.`is`(BlockTags.CHAINS)
     }
+
+    fun loose(state: BlockState) = state.`is`(Blocks.SAND) || state.`is`(Blocks.RED_SAND) ||
+        state.`is`(Blocks.GRAVEL)
+
+    fun waterCover(state: BlockState) = state.`is`(Blocks.WATER) || state.`is`(Blocks.SEAGRASS) ||
+        state.`is`(Blocks.TALL_SEAGRASS) || state.`is`(Blocks.KELP) || state.`is`(Blocks.KELP_PLANT)
+
+    fun snowPack(state: BlockState) = state.`is`(Blocks.SNOW_BLOCK) || state.`is`(Blocks.POWDER_SNOW)
+
+    // Only natural, non-interactive attachments. A door, torch or other
+    // fixture must still be able to veto a change to its support.
+    fun cover(state: BlockState) = !state.isAir && !state.hasBlockEntity() && state.fluidState.isEmpty &&
+        (state.`is`(Blocks.SNOW) || state.`is`(Blocks.SHORT_GRASS) || state.`is`(Blocks.TALL_GRASS) ||
+            state.`is`(Blocks.FERN) || state.`is`(Blocks.LARGE_FERN) || state.`is`(Blocks.DEAD_BUSH) ||
+            state.`is`(Blocks.SHORT_DRY_GRASS) || state.`is`(Blocks.TALL_DRY_GRASS) ||
+            state.`is`(Blocks.LEAF_LITTER) || state.`is`(Blocks.PINK_PETALS) ||
+            state.`is`(Blocks.WILDFLOWERS) || state.`is`(BlockTags.SMALL_FLOWERS))
 
     // Faults may remove terrain, never arbitrary movable masonry, storage
     // blocks or ores. Structures are eligible for translation instead.
@@ -105,50 +122,72 @@ internal object RiftMove {
 
     private class Change(val pos: BlockPos, val before: BlockState, val after: BlockState)
 
-    /** Only a pre-planned fault can consume rock. A rejected move never
-     * turns into a removal. Stop at the first changed or protected layer. */
+    fun arrival(part: Part): BlockState =
+        if (!part.carry && part.state.block is SnowyBlock && part.cover.firstOrNull()?.state?.`is`(BlockTags.SNOW) == true)
+            part.state.setValue(SnowyBlock.SNOWY, false) else part.state
+
+    private fun removable(level: ServerLevel, job: Slice, part: Part) =
+        ready(level, part.pos) === part.state && allowed(level, job, part.pos) &&
+            part.state.canEntityDestroy(level, part.pos, job.caster)
+
+    private fun approve(level: ServerLevel, job: Slice, part: Part) = job.valid(level) &&
+        ready(level, part.pos) === part.state &&
+        !CommonHooks.fireBlockBreak(level, job.caster.gameMode.gameModeForPlayer, job.caster, part.pos, part.state).isCanceled
+
+    /** Remove a planned slice atomically. In particular, removing the snow
+     * first would flip SNOWY on the soil and invalidate its saved state. */
     fun fracture(level: ServerLevel, job: Slice, part: Part, charge: (Int) -> Unit): Boolean {
         if (level.captureBlockSnapshots || level.restoringBlockSnapshots || !job.valid(level)) return false
-        val player = job.caster
-        val pos = part.pos
-        val state = part.state
-        if (ready(level, pos) !== state || !friable(level, pos, state) ||
-            !allowed(level, job, pos) || occupied(level, pos, placing = false) ||
-            !state.canEntityDestroy(level, pos, player) ||
-            CommonHooks.fireBlockBreak(level, player.gameMode.gameModeForPlayer, player, pos, state).isCanceled ||
-            !job.valid(level) || ready(level, pos) !== state || !allowed(level, job, pos)) return false
-        return apply(level, job, listOf(Change(pos, state, air)), Direction.DOWN, charge) != 0
+        if (!friable(level, part.pos, part.state) && !(part.sever && movable(level, part.pos, part.state))) return false
+        val changes = ArrayList<Change>(part.cost)
+        part.each {
+            if (!removable(level, job, it) || occupied(level, it.pos, placing = false)) return false
+            changes.add(Change(it.pos, it.state, air))
+        }
+        part.each { if (!approve(level, job, it)) return false }
+        if (!job.valid(level) || changes.any { ready(level, it.pos) !== it.before || !allowed(level, job, it.pos) }) return false
+        return apply(level, job, changes, Direction.DOWN, charge) != 0
     }
 
     fun commit(level: ServerLevel, job: Slice, row: List<Part>, charge: (Int) -> Unit): Int {
         if (level.captureBlockSnapshots || level.restoringBlockSnapshots || !job.valid(level)) return 0
-        val player = job.caster
         val step = job.plane.stepAt(row.first().pos)
         val target = row.first().pos.offset(step)
         val empty = ready(level, target) ?: return 0
-        if (!empty.isAir || !allowed(level, job, target) || occupied(level, target)) return 0
+        if (!allowed(level, job, target) || occupied(level, target)) return 0
+        if (row.first().waterAtTarget != null) {
+            if (empty !== row.first().waterAtTarget || !empty.`is`(Blocks.WATER) ||
+                !empty.canEntityDestroy(level, target, job.caster)) return 0
+        } else if (!empty.isAir) return 0
         val changes = ArrayList<Change>()
         var pos = target
         var before = empty
         for (part in row) {
-            if (ready(level, part.pos) !== part.state || !allowed(level, job, part.pos) ||
-                !part.state.canEntityDestroy(level, part.pos, player)) return 0
-            if (before !== part.state) {
+            if (!removable(level, job, part)) return 0
+            val after = arrival(part)
+            if (before !== after) {
                 if (pos != target && occupied(level, pos)) return 0
-                changes.add(Change(pos, before, part.state))
+                changes.add(Change(pos, before, after))
+            }
+            for (cap in part.cover) {
+                if (!removable(level, job, cap) || occupied(level, cap.pos, placing = false)) return 0
+                changes.add(Change(cap.pos, cap.state, air))
+                if (part.carries(cap)) {
+                    val to = cap.pos.offset(step)
+                    val vacant = ready(level, to) ?: return 0
+                    if (!vacant.isAir || !allowed(level, job, to) || occupied(level, to)) return 0
+                    changes.add(Change(to, vacant, cap.state))
+                }
             }
             pos = part.pos
             before = part.state
         }
         if (occupied(level, pos, placing = false)) return 0
         changes.add(Change(pos, before, air))
-        for (part in row) {
-            if (!job.valid(level) || ready(level, part.pos) !== part.state ||
-                CommonHooks.fireBlockBreak(level, player.gameMode.gameModeForPlayer, player, part.pos, part.state).isCanceled)
-                return 0
-        }
-        if (!job.valid(level) || ready(level, target) !== empty || occupied(level, target) ||
-            row.any { ready(level, it.pos) !== it.state } || changes.any { !allowed(level, job, it.pos) }) return 0
+        if (!empty.isAir && !approve(level, job, Part(target, empty))) return 0
+        for (part in row) part.each { if (!approve(level, job, it)) return 0 }
+        if (!job.valid(level) || occupied(level, target) || row.any { ready(level, it.pos) !== it.state } ||
+            changes.any { ready(level, it.pos) !== it.before || !allowed(level, job, it.pos) }) return 0
 
         val against = Direction.getApproximateNearest(step.x.toDouble(), step.y.toDouble(), step.z.toDouble())
         return apply(level, job, changes, against, charge)
@@ -170,13 +209,14 @@ internal object RiftMove {
                 applied++
             }
             if (changes.any { !allowed(level, job, it.pos, staged = true) }) return 0
-            // The last change is the vacated tail, never a placed block.
-            for (i in 0 until changes.lastIndex) {
+            for (i in changes.indices) {
+                if (changes[i].after.isAir) continue
                 if (!job.valid(level) || EventHooks.onBlockPlace(player, snapshots[i], against)) return 0
             }
             if (!job.valid(level) || changes.any { ready(level, it.pos) !== it.after ||
                     !allowed(level, job, it.pos, staged = true) || occupied(level, it.pos, !it.after.isAir) ||
-                    (!it.after.isAir && !it.after.canSurvive(level, it.pos)) }) return 0
+                    (!it.after.isAir && !it.after.canSurvive(level, it.pos)) ||
+                    (loose(it.after) && FallingBlock.isFree(level.getBlockState(it.pos.below()))) }) return 0
             accepted = true
         } finally {
             charge(if (accepted) applied else applied * 2)

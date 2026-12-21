@@ -6,7 +6,10 @@ import it.unimi.dsi.fastutil.longs.LongOpenHashSet
 import net.minecraft.core.BlockPos
 import net.minecraft.core.Direction
 import net.minecraft.server.level.ServerLevel
+import net.minecraft.world.level.block.Blocks
+import net.minecraft.world.level.block.SnowyBlock
 import net.minecraft.world.level.block.state.BlockState
+import net.minecraft.world.phys.Vec3
 import work.nekow.axiombreaker.rift.RiftTerrain.Part
 import work.nekow.axiombreaker.rift.RiftTerrain.Slice
 import kotlin.math.sqrt
@@ -25,6 +28,7 @@ internal class RiftPlan(private val level: ServerLevel, private val job: Slice) 
     private val queue = ArrayList<Part>()
     private val ground = Long2IntOpenHashMap().apply { defaultReturnValue(Int.MIN_VALUE) }
     private var excavated = 0
+    private var carried = 0
 
     private fun read(pos: BlockPos): BlockState? {
         if (!level.isInWorldBounds(pos)) return null
@@ -35,7 +39,7 @@ internal class RiftPlan(private val level: ServerLevel, private val job: Slice) 
         RiftFault.trace(cut, sight::surface, ::fault)
         RiftTerrain.visit(cut, maxOf(level.minY, floor - 24), level.maxY, ::seed)
         var index = 0
-        while (index < queue.size && queue.size < MAX_BLOCKS) {
+        while (index < queue.size && queue.size + carried < MAX_BLOCKS) {
             val pos = queue[index++].pos
             for (face in Direction.entries) include(pos.relative(face))
             // A detached roof or ornament often has a gap over its wall.
@@ -47,35 +51,86 @@ internal class RiftPlan(private val level: ServerLevel, private val job: Slice) 
         rows()
     }
 
-    private fun fault(top: BlockPos, depth: Int) {
+    // Only the snow touching a snowy surface is bound to that surface.
+    // The rest of a snow wall still splits like ordinary masonry.
+    private fun snowCap(pos: BlockPos, state: BlockState) =
+        RiftMove.snowPack(state) && read(pos.below())?.block is SnowyBlock
+
+    private fun attached(pos: BlockPos, state: BlockState) =
+        RiftMove.cover(state) || RiftMove.loose(state) || RiftMove.waterCover(state) || snowCap(pos, state)
+
+    // A column's surface can be above the actual soil (water) or invisible
+    // to the height map (snow and grass). Bind both to the same transaction.
+    private fun cover(pos: BlockPos, moving: Boolean): List<Part> {
+        var layers: ArrayList<Part>? = null
+        for (dy in 1..MAX_COVER) {
+            val p = pos.above(dy)
+            val state = read(p) ?: break
+            if (state.isAir) break
+            if (RiftMove.waterCover(state)) {
+                if (moving && !plane.inGap(p)) break
+            } else if (!RiftMove.cover(state) && !snowCap(p, state) && !(moving && RiftMove.loose(state))) break
+            if (layers == null) layers = ArrayList()
+            layers.add(Part(p, state))
+        }
+        return layers ?: emptyList()
+    }
+
+    private fun fault(surface: BlockPos, depth: Int) {
         if (excavated >= MAX_EXCAVATION) return
+        var top = surface
+        while (surface.y - top.y < MAX_COVER) {
+            val state = read(top) ?: return
+            if (!RiftMove.waterCover(state) && !RiftMove.cover(state) && !snowCap(top, state)) break
+            top = top.below()
+        }
         // Thin, elevated surfaces belong to the moving banks, not the soil.
         if ((1..3).any { read(top.below(it))?.isAir != false }) return
         val column = ArrayDeque<Part>()
-        val cover = top.above()
-        val state = read(cover)
-        if (state != null && !state.isAir && RiftMove.friable(level, cover, state)) column.add(Part(cover, state))
-        for (dy in 0 until minOf(depth, MAX_EXCAVATION - excavated - column.size)) {
+        val layers = cover(top, moving = false)
+        // A tall ridge can extend far above the caster. Stop the extra
+        // cut as soon as a sloped blade exits the opening.
+        val ridge = (top.y - floor).coerceIn(0, 96)
+        for (dy in 0 until minOf(depth + ridge, MAX_EXCAVATION - excavated - layers.size)) {
             val pos = top.below(dy)
+            if (dy >= depth && (!plane.inGap(pos) || !cut.contains(Vec3.atCenterOf(pos).subtract(cut.eye), .6))) break
             val material = read(pos) ?: break
             if (!RiftMove.friable(level, pos, material)) break
-            column.add(Part(pos, material))
+            val part = Part(pos, material)
+            if (dy == 0) part.cover = layers
+            else if (material.block is SnowyBlock && RiftMove.snowPack(column.last().state)) {
+                val snow = column.removeLast()
+                part.cover = listOf(snow) + snow.cover
+                snow.cover = emptyList()
+            }
+            column.add(part)
         }
         if (column.isEmpty()) return
         job.faults.add(column)
-        excavated += column.size
+        excavated += column.sumOf { it.cost }
         // Keep the subsoil out of the move queue even if the fault stops
         // at a veto. An overhanging wall or roof is still free to move.
-        ground.put(BlockPos.asLong(top.x, 0, top.z), column.first().pos.y)
+        ground.put(BlockPos.asLong(top.x, 0, top.z), top.y + layers.size)
     }
 
     private fun seed(pos: BlockPos) {
-        if (queue.size >= MAX_BLOCKS) return
+        if (queue.size + carried >= MAX_BLOCKS) return
         val top = sight.top(pos.x, pos.z) ?: return
         // Don't start from the buried part of a downward stroke. The
         // surface intersection is already handled by the fault.
         if (pos.y <= floor && top <= floor) return
-        if (pos.y <= top && read(pos)?.isAir == false) {
+        val hit = if (pos.y <= top) read(pos) else null
+        if (hit != null && !hit.isAir) {
+            if (attached(pos, hit)) {
+                for (dy in 1..MAX_COVER) {
+                    val below = pos.below(dy)
+                    val state = read(below) ?: break
+                    if (attached(below, state)) continue
+                    include(below)
+                    break
+                }
+                return
+            }
             // On a solid plateau sample the interior sparsely. Keep every
             // exposed intersection across the view before growing inward.
             if (pos.y == top || (pos.x + pos.y * 3 + pos.z * 5) and 15 == 0 ||
@@ -106,9 +161,13 @@ internal class RiftPlan(private val level: ServerLevel, private val job: Slice) 
     }
 
     private fun include(pos: BlockPos) {
-        if (cells.size >= MAX_BLOCKS || !seen.add(pos.asLong()) || pos.y < floor - 24 ||
+        if (cells.size + carried >= MAX_BLOCKS || !seen.add(pos.asLong()) || pos.y < floor - 24 ||
             !plane.includes(pos) || pos.y <= ground.get(BlockPos.asLong(pos.x, 0, pos.z))) return
         val state = read(pos) ?: return
+        if (snowCap(pos, state)) {
+            include(pos.below())
+            return
+        }
         if (!RiftMove.movable(level, pos, state)) return
         if (pos.y <= floor) {
             // The foundation stays anchored. A hanging section can extend
@@ -118,6 +177,10 @@ internal class RiftPlan(private val level: ServerLevel, private val job: Slice) 
         }
         if (pos.distToCenterSqr(cut.eye) < 4.0) return
         val cell = Part(pos, state)
+        val layers = cover(pos, moving = true)
+        if (cells.size + carried + 1 + layers.size > MAX_BLOCKS) return
+        cell.cover = layers
+        carried += layers.size
         cells.put(pos.asLong(), cell)
         queue.add(cell)
     }
@@ -127,16 +190,33 @@ internal class RiftPlan(private val level: ServerLevel, private val job: Slice) 
     private fun rows() {
         // Allow for the 96 blocks of bank above or below the fan.
         val passes = Array(2) { Array((cut.reach.toInt() + 96) / 32 + 1) { ArrayDeque<List<Part>>() } }
+        val arrivals = LongOpenHashSet()
         for (part in queue) {
             val step = plane.stepAt(part.pos)
             val target = part.pos.offset(step)
-            if (cells.containsKey(target.asLong()) || read(target)?.isAir != true) continue
+            if (cells.containsKey(target.asLong()) || !level.worldBorder.isWithinBounds(target)) continue
+            val landing = read(target) ?: continue
+            val wet = landing.`is`(Blocks.WATER) && target.y > ground.get(BlockPos.asLong(target.x, 0, target.z))
             val row = ArrayList<Part>()
             var cell: Part? = part
             while (cell != null && plane.stepAt(cell.pos) == step) {
                 row.add(cell)
                 cell = cells.get(cell.pos.subtract(step).asLong())
             }
+            // A known obstruction pins the whole chain. Only sever the
+            // material in the opening, never an unseen or vetoed row.
+            if (!landing.isAir && !wet) {
+                for (stuck in row) {
+                    if (!plane.inGap(stuck.pos) || excavated + stuck.cost > MAX_EXCAVATION) continue
+                    if (stuck.cover.any { RiftMove.loose(it.state) && !plane.inGap(it.pos) }) continue
+                    stuck.sever = true
+                    job.faults.add(ArrayDeque(listOf(stuck)))
+                    excavated += stuck.cost
+                }
+                continue
+            }
+            if (wet) part.waterAtTarget = landing
+            if (carried > 0) arrivals.add(target.asLong())
             val band = sqrt(part.pos.distToCenterSqr(cut.eye)).toInt() / 32
             passes[if (row.size == 1) 0 else 1][band].add(row)
         }
@@ -146,13 +226,36 @@ internal class RiftPlan(private val level: ServerLevel, private val job: Slice) 
             val active = ArrayDeque(bands.filter { it.isNotEmpty() })
             while (active.isNotEmpty()) {
                 val band = active.removeFirst()
-                job.rows.add(band.removeFirst())
+                val row = band.removeFirst()
+                if (carried == 0 || attach(row, arrivals)) job.rows.add(row)
                 if (band.isNotEmpty()) active.addLast(band)
             }
         }
     }
 
+    // The opposite bank gets first claim to its solid destinations. A
+    // tall sand column must not overwrite a wall or vanish outside the cut.
+    private fun attach(row: List<Part>, arrivals: LongOpenHashSet): Boolean {
+        if (row.none { it.cover.isNotEmpty() }) return true
+        val step = plane.stepAt(row.first().pos)
+        for (part in row) {
+            if (part.cover.isEmpty()) continue
+            part.carry = part.cover.all {
+                if (!it.state.fluidState.isEmpty) return@all true
+                val target = it.pos.offset(step)
+                !arrivals.contains(target.asLong()) &&
+                    level.worldBorder.isWithinBounds(target) && read(target)?.isAir == true
+            }
+            if (!part.carry && part.cover.any { RiftMove.loose(it.state) && !plane.inGap(it.pos) }) return false
+        }
+        for (part in row) if (part.carry) {
+            for (layer in part.cover) if (part.carries(layer)) arrivals.add(layer.pos.offset(step).asLong())
+        }
+        return true
+    }
+
     companion object {
+        private const val MAX_COVER = 32
         const val MAX_BLOCKS = 98_304
         const val MAX_EXCAVATION = 32_768
     }

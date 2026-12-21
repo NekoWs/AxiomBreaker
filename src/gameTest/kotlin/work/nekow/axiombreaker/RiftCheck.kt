@@ -13,6 +13,7 @@ import net.minecraft.network.FriendlyByteBuf
 import net.minecraft.resources.Identifier
 import net.minecraft.resources.ResourceKey
 import net.minecraft.server.level.ChunkTrackingView
+import net.minecraft.tags.FluidTags
 import net.minecraft.world.InteractionHand
 import net.minecraft.world.InteractionResult
 import net.minecraft.world.entity.Entity
@@ -24,6 +25,7 @@ import net.minecraft.world.item.ItemStack
 import net.minecraft.world.item.Items
 import net.minecraft.world.level.GameType
 import net.minecraft.world.level.block.Blocks
+import net.minecraft.world.level.block.state.properties.BlockStateProperties
 import net.minecraft.world.phys.AABB
 import net.minecraft.world.phys.Vec3
 import net.neoforged.bus.api.SubscribeEvent
@@ -639,6 +641,35 @@ object RiftCheck {
         val destinations = wall.mapKeys { (pos, _) ->
             if (pos.y < origin.y) pos.subtract(step) else pos.offset(step)
         }
+        val snowOne = origin.offset(-3, 1, 8)
+        // This lower bank's cover sits on the other side of the cut.
+        // It must follow its support, rather than choosing its own bank.
+        val snowDeep = origin.offset(3, -1, 10)
+        val snowVeto = origin.offset(-3, 0, 14)
+        val plantBase = origin.offset(0, 1, 16)
+        val plantVeto = origin.offset(3, 1, 18)
+        val loose = origin.offset(-2, 0, 6)
+        val snowBlock = origin.offset(2, -1, 12)
+        val pinned = origin.offset(3, 0, 7)
+        val submerged = origin.offset(-2, 0, 10)
+        val snowy = Blocks.GRASS_BLOCK.defaultBlockState().setValue(BlockStateProperties.SNOWY, true)
+        fun snow(layers: Int) = Blocks.SNOW.defaultBlockState().setValue(BlockStateProperties.LAYERS, layers)
+        val surfaceWall = mapOf(
+            snowOne.below() to Blocks.STONE.defaultBlockState(), snowOne to snowy, snowOne.above() to snow(1),
+            snowDeep.below() to Blocks.STONE.defaultBlockState(), snowDeep to snowy, snowDeep.above() to snow(5),
+            snowVeto to snowy, snowVeto.above() to snow(3),
+            plantBase.below() to Blocks.STONE.defaultBlockState(), plantBase to Blocks.DIRT.defaultBlockState(),
+            plantBase.above() to Blocks.SHORT_GRASS.defaultBlockState(),
+            plantVeto to Blocks.DIRT.defaultBlockState(), plantVeto.above() to Blocks.SHORT_GRASS.defaultBlockState(),
+            loose to Blocks.STONE.defaultBlockState(), loose.above() to Blocks.GRAVEL.defaultBlockState(),
+            loose.above(2) to Blocks.SAND.defaultBlockState(),
+            loose.above(3) to Blocks.WATER.defaultBlockState(),
+            snowBlock to snowy, snowBlock.above() to Blocks.SNOW_BLOCK.defaultBlockState(),
+            pinned to Blocks.BRICKS.defaultBlockState(), pinned.offset(step) to Blocks.BEDROCK.defaultBlockState(),
+            submerged to Blocks.STONE.defaultBlockState(), submerged.above() to Blocks.WATER.defaultBlockState(),
+            submerged.offset(step) to Blocks.WATER.defaultBlockState(),
+        )
+        val snowVetoPos = snowVeto.above()
         val base = BlockPos.containing(root).below()
         val bedrock = base.offset(0, -4, 12)
         val denied = base.offset(0, -3, 16)
@@ -651,11 +682,45 @@ object RiftCheck {
             put(ore, Blocks.DIAMOND_ORE.defaultBlockState())
             put(storage, Blocks.GOLD_BLOCK.defaultBlockState())
         }
+        val drySnowOne = base.offset(0, 0, 8)
+        val drySnowDeep = base.offset(0, 0, 10)
+        val fullSnow = base.offset(0, 0, 11)
+        val powderSnow = base.offset(0, 0, 13)
+        val lava = base.offset(0, 1, 22)
+        val submergedOre = base.offset(0, -3, 25)
+        val submergedBedrock = base.offset(0, -3, 27)
+        val submergedDenied = base.offset(0, -3, 28)
+        val underwaterGround = buildMap {
+            for (y in 1..24) for (x in -2..2)
+                put(base.offset(x, y, 14), Blocks.STONE.defaultBlockState())
+            put(drySnowOne, snowy)
+            put(drySnowOne.above(), snow(1))
+            put(drySnowDeep, snowy)
+            put(drySnowDeep.above(), snow(5))
+            put(fullSnow, snowy)
+            put(fullSnow.above(), Blocks.SNOW_BLOCK.defaultBlockState())
+            put(powderSnow, snowy)
+            put(powderSnow.above(), Blocks.POWDER_SNOW.defaultBlockState())
+            put(lava, Blocks.LAVA.defaultBlockState())
+            put(submergedOre, Blocks.DIAMOND_ORE.defaultBlockState())
+            put(submergedBedrock, Blocks.BEDROCK.defaultBlockState())
+            for (x in -2..2) for (z in 25..27) {
+                put(base.offset(x, 0, z), Blocks.DIRT.defaultBlockState())
+                put(base.offset(x, 1, z), Blocks.WATER.defaultBlockState())
+            }
+            for (x in -2..2) for (z in 28..30)
+                for (dy in 1..3) put(base.offset(x, dy, z), Blocks.WATER.defaultBlockState())
+            put(base.offset(0, 1, 26), Blocks.SEAGRASS.defaultBlockState())
+        }
+        val waterSources = underwaterGround.filterValues { it.fluidState.`is`(FluidTags.WATER) && it.fluidState.isSource }.keys
+        check(waterSources.size == 60) { "Both depths of the river fixture must contain source water" }
+        val groundExpected = ground + underwaterGround
         val roof = buildSet { for (z in -1..30) for (x in -4..4) add(base.offset(x, 18, z)) }
         val groundPlane = SlipPlane(RiftPlane.between(player.eyePosition,
             Entity.calculateViewVector(24f, 0f), Entity.calculateViewVector(-8f, 0f))!!)
-        val region = (wall.keys + destinations.keys + ground.keys + ground.keys.map { it.offset(groundPlane.step) } +
-            ground.keys.map { it.offset(groundPlane.opposite) } + roof).associateWith(level::getBlockState)
+        val region = (wall.keys + destinations.keys + surfaceWall.keys + surfaceWall.keys.map { it.offset(step) } +
+            surfaceWall.keys.map { it.subtract(step) } + groundExpected.keys + groundExpected.keys.map { it.offset(groundPlane.step) } +
+            groundExpected.keys.map { it.offset(groundPlane.opposite) } + roof).associateWith(level::getBlockState)
         check(region.values.all { it.isAir }) { "Fault fixture intersects existing terrain" }
 
         fun reset() {
@@ -663,7 +728,13 @@ object RiftCheck {
             for ((pos, state) in region) if (level.getBlockState(pos) !== state) level.setBlockAndUpdate(pos, state)
         }
         var vetoed = false
+        var snowVetoed = false
+        var plantVetoed = false
+        var submergedVetoed = false
         val veto = Consumer<BreakBlockEvent> { event ->
+            if (event.player === player && event.pos == snowVetoPos) { snowVetoed = true; event.isCanceled = true }
+            if (event.player === player && event.pos == plantVeto) { plantVetoed = true; event.isCanceled = true }
+            if (event.player === player && event.pos == submergedDenied) { submergedVetoed = true; event.isCanceled = true }
             if (event.player === player && event.pos == denied) {
                 vetoed = true
                 event.isCanceled = true
@@ -682,11 +753,69 @@ object RiftCheck {
             }
             reset()
 
+            for ((pos, state) in surfaceWall) level.setBlockAndUpdate(pos, state)
+            // Check setup as well as results, since neighbour updates set
+            // the snowy state of the grass block before the spell runs.
+            check(surfaceWall.all { (pos, state) -> level.getBlockState(pos) === state })
+            strike(15f, 0f, -15f, 0f)
+            for ((support, shift, layers) in listOf(Triple(snowOne, step, 1), Triple(snowDeep, BlockPos.ZERO.subtract(step), 5))) {
+                for (pos in listOf(support.below(), support, support.above()))
+                    check(level.getBlockState(pos).isAir) { "Snow-covered wall left a floating source at $pos" }
+                val target = support.offset(shift)
+                check(level.getBlockState(target) === snowy &&
+                    level.getBlockState(target.above()) === snow(layers) &&
+                    level.getBlockState(target.below()).`is`(Blocks.STONE)) {
+                    "Snow cover or snowy support did not follow its bank to $target"
+                }
+            }
+            check(snowVetoed && level.getBlockState(snowVeto) === snowy &&
+                level.getBlockState(snowVeto.above()) === snow(3) &&
+                level.getBlockState(snowVeto.offset(step)).isAir &&
+                level.getBlockState(snowVeto.above().offset(step)).isAir) {
+                "Rejecting the cover must keep the whole snow-covered support in place"
+            }
+            check(level.getBlockState(snowBlock).isAir && level.getBlockState(snowBlock.above()).isAir &&
+                level.getBlockState(snowBlock.subtract(step)) === snowy &&
+                level.getBlockState(snowBlock.above().subtract(step)).`is`(Blocks.SNOW_BLOCK)) {
+                "A full snow block split from its snowy support"
+            }
+            val plantDestination = plantBase.offset(step)
+            check(level.getBlockState(plantBase).isAir && level.getBlockState(plantBase.above()).isAir &&
+                level.getBlockState(plantDestination).`is`(Blocks.DIRT) &&
+                level.getBlockState(plantDestination.below()).`is`(Blocks.STONE)) {
+                "A grass-covered soil block or its supporting bank was stranded"
+            }
+            val relocatedPlant = level.getBlockState(plantDestination.above())
+            check(relocatedPlant.isAir || relocatedPlant.`is`(Blocks.SHORT_GRASS) &&
+                relocatedPlant.canSurvive(level, plantDestination.above()))
+            check(plantVetoed && level.getBlockState(plantVeto).`is`(Blocks.DIRT) &&
+                level.getBlockState(plantVeto.above()).`is`(Blocks.SHORT_GRASS)) {
+                "Rejecting the soil must preserve its plant"
+            }
+            for (y in 0..2) {
+                val p = loose.above(y)
+                check(level.getBlockState(p).isAir && level.getBlockState(p.offset(step)) === surfaceWall[p]) {
+                    "The bank did not carry its gravel and sand together"
+                }
+            }
+            check(level.getBlockState(loose.above(3)).isAir && level.getBlockState(loose.above(3).offset(step)).isAir) {
+                "The moving sand retained or transported its water cap"
+            }
+            check(level.getBlockState(pinned).isAir && level.getBlockState(pinned.offset(step)).`is`(Blocks.BEDROCK)) {
+                "Blocked bank left a stub in the opening or destroyed the obstruction"
+            }
+            check(level.getBlockState(submerged).isAir && level.getBlockState(submerged.above()).isAir &&
+                level.getBlockState(submerged.offset(step)).`is`(Blocks.STONE) &&
+                level.getBlockState(submerged.offset(step).above()).isAir) {
+                "A water-covered wall stayed behind or copied its source water"
+            }
+            reset()
             for ((pos, state) in ground) level.setBlockAndUpdate(pos, state)
             // A cave ceiling is in the vertical fan. Ground erosion must
             // follow the local floor underneath, not the height map above it.
             for (pos in roof) level.setBlockAndUpdate(pos, Blocks.STONE.defaultBlockState())
             val sight = RiftSight(player)
+            check(sight.valid(submergedDenied)) { "River fixture outside the tracked area" }
             var sections = 0
             RiftFault.trace(groundPlane.cut, sight::surface) { pos, _ ->
                 check(pos.y == base.y) { "Ground fault jumped up onto the cave roof" }
@@ -694,9 +823,11 @@ object RiftCheck {
             }
             check(sections > 80)
             for (pos in roof) level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState())
+            for ((pos, state) in underwaterGround) level.setBlockAndUpdate(pos, state)
+            check(groundExpected.all { (pos, state) -> level.getBlockState(pos) === state })
             level.gameRules.set(rule, false, level.server)
             strike(0f, 24f, 0f, -8f)
-            check(!vetoed && ground.all { (pos, state) -> level.getBlockState(pos) === state }) {
+            check(!vetoed && !submergedVetoed && groundExpected.all { (pos, state) -> level.getBlockState(pos) === state }) {
                 "Disabled terrain rule still carved a fault"
             }
 
@@ -710,9 +841,47 @@ object RiftCheck {
                     "Fault pierced a protected layer at $stop"
                 }
             }
-            check((8..28).all { z -> level.getBlockState(base.offset(0, 0, z)).isAir }) {
+            check((8..24).filter { it != 22 }.all { z -> level.getBlockState(base.offset(0, 0, z)).isAir }) {
                 "The vertical stroke did not produce a continuous forward trench"
             }
+            check((1..24).all { level.getBlockState(base.offset(0, it, 14)).isAir }) {
+                "The raised ridge left a pillar in the cut"
+            }
+            for (snowBase in listOf(drySnowOne, drySnowDeep, fullSnow, powderSnow)) {
+                check((0..3).all { level.getBlockState(snowBase.below(it)).isAir } &&
+                    level.getBlockState(snowBase.above()).isAir) {
+                    "Incomplete cut through ${groundExpected[snowBase.above()]} at $snowBase: " +
+                        (-1..3).map { level.getBlockState(snowBase.below(it)) }
+                }
+            }
+            check(level.getBlockState(base.offset(0, 1, 26)).isAir) { "Seagrass stayed over the fault" }
+            for (z in listOf(26, 29)) {
+                val bed = base.offset(0, 0, z)
+                for (dy in 0..3) {
+                    val state = level.getBlockState(bed.below(dy))
+                    check(state.isAir || state.fluidState.`is`(FluidTags.WATER)) {
+                        "The submerged riverbed did not open down through its solid layers at $bed"
+                    }
+                }
+            }
+            check(submergedVetoed) { "No break event reached the protected submerged substrate" }
+            for (stop in listOf(submergedOre, submergedBedrock, submergedDenied)) {
+                val above = level.getBlockState(stop.above())
+                check(above.isAir || above.fluidState.`is`(FluidTags.WATER)) { "Fault did not reach the submerged protective layer at $stop" }
+                check(level.getBlockState(stop) === groundExpected[stop] && level.getBlockState(stop.below()).`is`(Blocks.STONE)) {
+                    "The fault pierced a protected underwater layer at $stop"
+                }
+            }
+            for (pos in waterSources) for (shift in listOf(groundPlane.step, groundPlane.opposite)) {
+                val destination = pos.offset(shift)
+                val fluid = level.getBlockState(destination).fluidState
+                check(destination in waterSources || !fluid.`is`(FluidTags.WATER) || !fluid.isSource) {
+                    "A water source was copied as movable terrain to $destination"
+                }
+            }
+            check(level.getBlockState(lava).`is`(Blocks.LAVA) &&
+                level.getBlockState(lava.below()).`is`(Blocks.STONE) &&
+                level.getBlockState(lava.below(2)).`is`(Blocks.STONE)) { "The fault disturbed the lava or its protective bed" }
             check((5..10).any { z -> level.getBlockState(base.offset(0, -9, z)).isAir }) { "The fault was too shallow" }
             check(level.getBlockState(base.offset(-5, 0, 20)).`is`(Blocks.STONE)) { "The fault widened beyond the cut" }
         } finally {
