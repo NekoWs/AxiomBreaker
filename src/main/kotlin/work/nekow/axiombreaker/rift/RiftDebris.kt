@@ -14,9 +14,9 @@ import kotlin.math.*
  * Rendering the chips never queries or retains a level. */
 internal class RiftDebris(level: ClientLevel, private val cut: RiftPlane, val terrain: Boolean) {
     private class Chip(
-        val origin: Vec3, val color: Int, val index: Int, val surface: Vec3, reach: Double,
+        val origin: Vec3, val color: Int, val index: Int, val surface: Vec3, reach: Double, depth: Double,
     ) {
-        val size = (.5 + origin.length() * .035).coerceAtMost(11.0)
+        val size = minOf(.5 + origin.length() * .035, 11.0, depth * .055)
         // Match the accelerating first edge in RiftArt, with a little
         // variation for the secondary fragments.
         val delay = 13 * (1 - (1 - (origin.length() / reach).coerceIn(.0, 1.0)).pow(1 / 1.8))
@@ -52,7 +52,12 @@ internal class RiftDebris(level: ClientLevel, private val cut: RiftPlane, val te
                             else -> Vec3(.0, .0, -sign(ray.z))
                         }
                         val contact = ray.scale(max(.0, entry)).add(surface.scale(.035))
-                        add(Chip(contact, color.col, i, surface, cut.reach))
+                        // A vertical stroke can put nearly every ray on
+                        // the floor at the caster's feet. Leave the cleft
+                        // visible instead of filling the camera with dust.
+                        val depth = contact.dot(cut.forward)
+                        if (depth > 1.1 && noise(i * 103) < .15 + .85 * ease((depth - 2) / 10))
+                            add(Chip(contact, color.col, i, surface, cut.reach, depth))
                     }
                     break
                 }

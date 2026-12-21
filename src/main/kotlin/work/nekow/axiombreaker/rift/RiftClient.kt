@@ -29,6 +29,7 @@ import kotlin.math.sin
 
 @EventBusSubscriber(modid = "axiombreaker", value = [Dist.CLIENT])
 internal object RiftClient {
+    const val IMPACT_MS = 146L
     private val effect = ResourceId("axiombreaker", "rift")
     private val limits = ProceduralLimits(layers = 6, points = 6000, vertices = 76000, triangles = 22000)
     private val grips = mutableMapOf<Int, Drawing>()
@@ -193,7 +194,7 @@ internal object RiftClient {
         // full phantom slash, a second hit sound or a client-only cooldown.
         contact?.stop()
         contactStroke = grip.stroke
-        contact = play(cut.eye, 5) { frame -> RiftArt.contact(frame, cut) }
+        contact = play(cut.eye, 10) { frame -> RiftArt.contact(frame, cut) }
     }
 
     private fun strike(cut: RiftPlane, local: Boolean, terrain: Boolean) {
@@ -218,7 +219,7 @@ internal object RiftClient {
                 onset = now
                 lastImpact = now
             }
-            val phase = (now - onset) / 146.0
+            val phase = (now - onset).toDouble() / IMPACT_MS
             if (phase >= 1.0) impact = false
             else {
                 val amount = (1 - ease((phase - .31) / .69)) * mc.options.screenEffectScale().get()
@@ -247,7 +248,11 @@ internal object RiftClient {
             RiftSignal.Phase.DRAW -> draw(level.getEntity(signal.caster) as? Player ?: return, signal.start)
             RiftSignal.Phase.CANCEL -> Unit
             RiftSignal.Phase.CUT -> RiftPlane.between(signal.eye, signal.start, signal.end, signal.reach.toDouble())
-                ?.let { strike(it, player.id == signal.caster, signal.terrain) }
+                ?.let { cut ->
+                    if (signal.terrain && signal.preview != null)
+                        RiftProjection.show(level, SlipPlane(cut), signal.preview)
+                    strike(cut, player.id == signal.caster, signal.terrain)
+                }
         }
     }
 

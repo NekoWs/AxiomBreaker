@@ -2,6 +2,9 @@ package work.nekow.axiombreaker.rift
 
 import com.mojang.brigadier.arguments.BoolArgumentType
 import com.mojang.serialization.Codec
+import it.unimi.dsi.fastutil.longs.Long2BooleanOpenHashMap
+import it.unimi.dsi.fastutil.longs.LongArrayList
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet
 import net.minecraft.core.BlockPos
 import net.minecraft.core.Direction
 import net.minecraft.core.registries.Registries
@@ -10,6 +13,7 @@ import net.minecraft.server.level.ServerPlayer
 import net.minecraft.world.InteractionHand
 import net.minecraft.world.flag.FeatureFlagSet
 import net.minecraft.world.item.ItemStack
+import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.GameType
 import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.gamerules.GameRule
@@ -18,6 +22,7 @@ import net.minecraft.world.level.gamerules.GameRuleType
 import net.neoforged.bus.api.IEventBus
 import net.neoforged.neoforge.common.NeoForge
 import net.neoforged.neoforge.event.tick.LevelTickEvent
+import net.neoforged.neoforge.network.PacketDistributor
 import net.neoforged.neoforge.registries.DeferredRegister
 import java.util.function.Supplier
 import kotlin.math.abs
@@ -32,10 +37,11 @@ internal object RiftTerrain {
         GameRule(GameRuleCategory.PLAYER, GameRuleType.BOOL, BoolArgumentType.bool(),
             { visitor, rule -> visitor.visitBoolean(rule) }, Codec.BOOL, { if (it) 1 else 0 }, false, FeatureFlagSet.of())
     })
-    private const val PER_TICK = 4096
+    const val PER_TICK = 4096
     private const val WRITES_PER_TICK = 3200
     private const val MAX_PENDING = 4
     private const val LIFETIME = 80L
+    private var serial = 0L
 
     class Part(val pos: BlockPos, val state: BlockState)
 
@@ -43,6 +49,8 @@ internal object RiftTerrain {
         val caster: ServerPlayer, val hand: InteractionHand, val staff: ItemStack,
         val plane: SlipPlane, val rows: ArrayDeque<List<Part>> = ArrayDeque(),
     ) {
+        val id = ++serial
+        val previewChunks = mutableMapOf<ServerPlayer, Long2BooleanOpenHashMap>()
         val sight = RiftSight(caster)
         val faults = ArrayDeque<ArrayDeque<Part>>()
         var dig = true
@@ -55,6 +63,7 @@ internal object RiftTerrain {
             caster.mainHandItem === main && caster.getItemInHand(hand) === staff
     }
     private val pending = mutableMapOf<ServerLevel, ArrayDeque<Slice>>()
+    private val completed = mutableMapOf<ServerLevel, MutableList<Pair<ServerPlayer, Long>>>()
 
     fun register(bus: IEventBus) {
         rules.register(bus)
@@ -64,10 +73,18 @@ internal object RiftTerrain {
         }
     }
 
-    fun clear() = pending.clear()
+    fun clear() {
+        pending.clear()
+        completed.clear()
+    }
 
     fun cancel(player: ServerPlayer) {
-        for (queue in pending.values) queue.removeAll { it.caster === player }
+        for ((level, queue) in pending) queue.removeAll {
+            if (it.caster !== player) false else {
+                retire(level, it)
+                true
+            }
+        }
     }
 
     private fun permitted(player: ServerPlayer, level: ServerLevel) =
@@ -78,12 +95,26 @@ internal object RiftTerrain {
     fun available(caster: ServerPlayer, level: ServerLevel) =
         permitted(caster, level) && (pending[level]?.size ?: 0) < MAX_PENDING
 
-    fun slice(caster: ServerPlayer, cut: RiftPlane, stack: ItemStack) {
+    fun plan(caster: ServerPlayer, cut: RiftPlane, stack: ItemStack): Slice? {
         val level = caster.level()
-        if (!available(caster, level)) return
+        if (!available(caster, level)) return null
         val job = Slice(caster, caster.usedItemHand, stack, SlipPlane(cut))
         RiftPlan(level, job).collect()
-        if (job.busy) pending.getOrPut(level) { ArrayDeque() }.addLast(job)
+        return job.takeIf { it.busy }
+    }
+
+    fun submit(level: ServerLevel, job: Slice, held: Boolean) {
+        if (held && job.valid(level) && available(job.caster, level))
+            pending.getOrPut(level) { ArrayDeque() }.addLast(job)
+        else retire(level, job)
+    }
+
+    // LevelTickEvent.Post runs after the world's block broadcast. Release
+    // the preview on the *next* pass so the final deltas arrive first.
+    private fun retire(level: ServerLevel, job: Slice) {
+        if (job.previewChunks.isEmpty()) return
+        val list = completed.getOrPut(level) { ArrayList() }
+        for (viewer in job.previewChunks.keys) list.add(viewer to job.id)
     }
 
     /** Solve n·(block - eye) = 0 along the largest component. In particular
@@ -129,22 +160,76 @@ internal object RiftTerrain {
         }
     }
 
+    /** Per-tick failed transactions only. We retain the initial per-viewer
+     * chunk decisions, never a second copy of the preview coordinates. */
+    private class Rejections {
+        private val jobs = mutableMapOf<Slice, MutableMap<ServerPlayer, LongOpenHashSet>>()
+
+        private fun record(job: Slice, viewer: ServerPlayer) =
+            jobs.getOrPut(job) { mutableMapOf() }.getOrPut(viewer) { LongOpenHashSet() }
+
+        fun row(job: Slice, parts: List<Part>) {
+            val step = job.plane.stepAt(parts.first().pos)
+            for ((viewer, chunks) in job.previewChunks) {
+                if (!RiftPreview.visibleRow(parts, step) { chunks.get(ChunkPos.pack(it)) }) continue
+                val revoked = record(job, viewer)
+                RiftPreview.rowChanges(parts, step, { revoked.add(it) }, { revoked.add(it) })
+            }
+        }
+
+        fun column(job: Slice, failed: Part, remainder: ArrayDeque<Part>) {
+            for ((viewer, chunks) in job.previewChunks) {
+                if (!chunks.get(ChunkPos.pack(failed.pos))) continue
+                val revoked = record(job, viewer)
+                revoked.add(failed.pos.asLong())
+                for (part in remainder) revoked.add(part.pos.asLong())
+            }
+        }
+
+        fun send(level: ServerLevel) {
+            for ((job, viewers) in jobs) for ((viewer, revoked) in viewers) {
+                if (viewer.isRemoved || viewer.level() !== level) continue
+                val current = Long2BooleanOpenHashMap()
+                val positions = LongArrayList()
+                val iterator = revoked.iterator()
+                while (iterator.hasNext()) {
+                    val pos = iterator.nextLong()
+                    val block = BlockPos.of(pos)
+                    val chunk = ChunkPos.pack(block)
+                    if (!current.containsKey(chunk)) current.put(chunk, RiftSight.tracked(viewer, block))
+                    if (current.get(chunk)) positions.add(pos)
+                }
+                if (!positions.isEmpty())
+                    PacketDistributor.sendToPlayer(viewer, RiftReject(job.id, positions.toLongArray().apply { sort() }))
+            }
+        }
+    }
+
     fun advance(level: ServerLevel) {
+        completed.remove(level)?.forEach { (viewer, id) ->
+            if (!viewer.isRemoved && viewer.level() === level) PacketDistributor.sendToPlayer(viewer, RiftFinish(id))
+        }
         val queue = pending[level] ?: return
         var budget = PER_TICK
         var writes = WRITES_PER_TICK
         val charge = { count: Int -> writes -= count }
+        val rejected = Rejections()
         while (queue.isNotEmpty() && budget > 0 && writes >= 2) {
             val job = queue.removeFirst()
-            if (level.gameTime > job.until || !job.valid(level)) continue
+            if (level.gameTime > job.until || !job.valid(level)) {
+                retire(level, job)
+                continue
+            }
             var share = minOf(512, budget)
             while (job.busy && share > 0 && writes >= 2 && job.valid(level)) {
                 // Open the entire seam before going deeper. A veto seals
                 // this column, including all of the rock underneath it.
                 if (job.faults.isNotEmpty() && (job.dig || job.rows.isEmpty())) {
                     val column = job.faults.removeFirst()
-                    if (RiftMove.fracture(level, job, column.removeFirst(), charge) && column.isNotEmpty())
-                        job.faults.addLast(column)
+                    val part = column.removeFirst()
+                    if (RiftMove.fracture(level, job, part, charge)) {
+                        if (column.isNotEmpty()) job.faults.addLast(column)
+                    } else rejected.column(job, part, column)
                     share--
                     budget--
                     job.dig = false
@@ -158,11 +243,13 @@ internal object RiftTerrain {
                 job.rows.removeFirst()
                 budget -= row.size
                 share -= row.size
-                RiftMove.commit(level, job, row, charge)
+                if (RiftMove.commit(level, job, row, charge) == 0) rejected.row(job, row)
                 job.dig = true
             }
             if (job.busy && job.valid(level)) queue.addLast(job)
+            else retire(level, job)
         }
+        rejected.send(level)
         if (queue.isEmpty()) pending.remove(level)
     }
 }

@@ -13,7 +13,7 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar
  * The input packet cannot specify distance, terrain, a target or damage. */
 internal data class RiftSignal(
     val caster: Int, val phase: Phase, val eye: Vec3, val start: Vec3, val end: Vec3, val stroke: Int = 0,
-    val reach: Int = 256, val terrain: Boolean = false,
+    val reach: Int = 256, val terrain: Boolean = false, val preview: RiftPreview? = null,
 ) : CustomPacketPayload {
     enum class Phase { DRAW, CANCEL, CUT }
     override fun type() = TYPE
@@ -26,7 +26,7 @@ internal data class RiftSignal(
                 return RiftSignal(buf.readVarInt(), Phase.entries[buf.readUnsignedByte().toInt()],
                     vector(), vector(), vector(), buf.readVarInt(), buf.readVarInt().also {
                         require(it in 1..RiftPlane.MAX_REACH)
-                    }, buf.readBoolean())
+                    }, buf.readBoolean(), if (buf.readBoolean()) RiftPreview.read(buf) else null)
             }
 
             override fun encode(buf: FriendlyByteBuf, packet: RiftSignal) {
@@ -38,12 +38,20 @@ internal data class RiftSignal(
                 buf.writeVarInt(packet.stroke)
                 buf.writeVarInt(packet.reach)
                 buf.writeBoolean(packet.terrain)
+                buf.writeBoolean(packet.preview != null)
+                packet.preview?.write(buf)
             }
         }
 
         fun register(registry: PayloadRegistrar) {
             registry.playToClient(TYPE, codec) { packet, context ->
                 context.enqueueWork { RiftClient.receive(packet) }
+            }
+            registry.playToClient(RiftFinish.TYPE, RiftFinish.codec) { packet, context ->
+                context.enqueueWork { RiftProjection.finish(packet.id) }
+            }
+            registry.playToClient(RiftReject.TYPE, RiftReject.codec) { packet, context ->
+                context.enqueueWork { RiftProjection.reject(packet.id, packet.positions) }
             }
             registry.playToServer(RiftControl.TYPE, RiftControl.codec) { packet, context ->
                 context.enqueueWork { RiftStaff.control(context.player() as ServerPlayer, packet) }

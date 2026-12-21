@@ -29,15 +29,22 @@ internal class RiftStaff(properties: Properties, private val busy: (ServerPlayer
             player.inventory.selectedSlot == slot && player.getItemInHand(hand) === stack &&
             !player.cooldowns.isOnCooldown(stack)
 
-        fun broadcast(player: ServerPlayer, phase: Phase, cut: RiftPlane? = null, terrain: Boolean = false) {
+        fun broadcast(player: ServerPlayer, phase: Phase, cut: RiftPlane? = null, terrain: Boolean = false,
+                      job: RiftTerrain.Slice? = null) {
             val eye = player.eyePosition
             val signal = RiftSignal(player.id, phase, eye, start, player.lookAngle, stroke,
                 cut?.reach?.toInt() ?: RiftSight.reach(player), terrain)
             if (cut != null) {
+                fun send(viewer: ServerPlayer) {
+                    val preview = job?.let { RiftPreview.forViewer(it, viewer) }
+                    PacketDistributor.sendToPlayer(viewer, signal.copy(preview = preview))
+                }
+                send(player)
                 for (viewer in level.players()) {
-                    if (viewer === player || eye.distanceToSqr(viewer.position()) < 128.0 * 128.0 ||
+                    if (viewer === player) continue
+                    if (eye.distanceToSqr(viewer.position()) < 128.0 * 128.0 ||
                         (RiftSight.tracked(viewer, player.blockPosition()) && cut.hits(viewer.boundingBox.inflate(32.0))))
-                        PacketDistributor.sendToPlayer(viewer, signal)
+                        send(viewer)
                 }
                 return
             }
@@ -121,10 +128,11 @@ internal class RiftStaff(properties: Properties, private val busy: (ServerPlayer
             return false
         }
         val terrain = RiftTerrain.available(entity, grip.level)
-        grip.broadcast(entity, Phase.CUT, cut, terrain)
+        val job = if (terrain) RiftTerrain.plan(entity, cut, stack) else null
+        grip.broadcast(entity, Phase.CUT, cut, terrain, job)
         strike(entity, cut, grip)
         // Damage hooks may move the caster to another dimension or change hands.
-        if (terrain && grip.valid(entity)) RiftTerrain.slice(entity, cut, stack)
+        if (job != null) RiftTerrain.submit(grip.level, job, grip.valid(entity))
         return true // Apply the shared item cooldown only for a committed stroke.
     }
 

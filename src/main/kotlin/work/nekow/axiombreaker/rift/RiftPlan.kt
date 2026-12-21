@@ -152,7 +152,7 @@ internal class RiftPlan(private val level: ServerLevel, private val job: Slice) 
         }
     }
 
-    private companion object {
+    companion object {
         const val MAX_BLOCKS = 98_304
         const val MAX_EXCAVATION = 32_768
     }

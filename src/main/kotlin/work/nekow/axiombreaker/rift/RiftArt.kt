@@ -353,7 +353,8 @@ internal class RiftArt(
         private val glow = ProceduralStyle(pass = ProceduralPass.ADDITIVE)
 
         fun contact(frame: ProceduralFrame, cut: RiftPlane) {
-            val intensity = 1 - ease((frame.age - 1.5) / 3.5)
+            // Hold a fine thread until the server returns the cut plane and terrain.
+            val intensity = (1 - .6 * ease((frame.age - 1.5) / 3.5)) * (1 - ease((frame.age - 5) / 5))
             frame.layer("contact", glow) { c ->
                 val a = cut.offset(-120.0, .0, 2.8).effectVec()
                 val b = cut.offset(120.0, .0, 2.8).effectVec()

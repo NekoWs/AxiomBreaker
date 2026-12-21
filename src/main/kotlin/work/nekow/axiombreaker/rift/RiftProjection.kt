@@ -1,0 +1,414 @@
+package work.nekow.axiombreaker.rift
+
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet
+import net.minecraft.client.Minecraft
+import net.minecraft.client.multiplayer.ClientLevel
+import net.minecraft.client.renderer.ViewArea
+import net.minecraft.client.renderer.chunk.ChunkSectionLayer
+import net.minecraft.client.renderer.chunk.CompiledSectionMesh
+import net.minecraft.client.renderer.chunk.RenderRegionCache
+import net.minecraft.client.renderer.chunk.SectionRenderDispatcher
+import net.minecraft.client.renderer.chunk.SectionRenderDispatcher.RenderSection
+import net.minecraft.core.BlockPos
+import net.minecraft.core.Direction
+import net.minecraft.core.SectionPos
+import net.minecraft.util.Util
+import net.minecraft.world.level.LightLayer
+import net.minecraft.world.level.block.Blocks
+import net.minecraft.world.level.block.state.BlockState
+import net.minecraft.world.level.chunk.LevelChunk
+import net.minecraft.world.level.chunk.PalettedContainer
+import net.minecraft.world.level.levelgen.Heightmap
+import net.neoforged.api.distmarker.Dist
+import net.neoforged.bus.api.EventPriority
+import net.neoforged.bus.api.SubscribeEvent
+import net.neoforged.fml.common.EventBusSubscriber
+import net.neoforged.neoforge.client.ClientHooks
+import net.neoforged.neoforge.client.event.ClientTickEvent
+import net.neoforged.neoforge.client.event.ExtractLevelRenderStateEvent
+import net.neoforged.neoforge.client.event.RenderFrameEvent
+
+/** One render-only image of the whole cut. ClientLevel, block picking and
+ * collision always follow the server. Only vanilla's private mesh inputs
+ * see this image while the server is validating the individual rows. */
+@EventBusSubscriber(modid = "axiombreaker", value = [Dist.CLIENT])
+internal object RiftProjection {
+    private const val OPEN: Byte = 1
+    private const val FILLED: Byte = 2
+    private class Cell(val pos: BlockPos, val before: BlockState, val after: BlockState)
+    private class Patch(val chunk: LevelChunk) {
+        val cells = ArrayList<Cell>()
+        val changes = ByteArray(4096)
+        fun add(cell: Cell) {
+            cells.add(cell)
+            changes[SectionPos.sectionRelativePos(cell.pos).toInt()] = if (cell.after.isAir) OPEN else FILLED
+        }
+    }
+    private class Cut(val id: Long, val level: ClientLevel, val until: Long = level.gameTime + 120L) {
+        val sections = Long2ObjectOpenHashMap<Patch>()
+        val touched = LongOpenHashSet()
+        val exposed = Long2IntOpenHashMap().apply { defaultReturnValue(Int.MAX_VALUE) }
+
+        fun change(pos: BlockPos): Byte =
+            sections.get(SectionPos.asLong(pos))?.changes?.get(SectionPos.sectionRelativePos(pos).toInt()) ?: 0
+
+        // The light engine still sees the old mountain. Find the skyline of
+        // newly exposed columns without writing to the world's heightmaps.
+        fun sunlight() {
+            if (!level.dimensionType().hasSkyLight()) return
+            val cursor = BlockPos.MutableBlockPos()
+            for (patch in sections.values) for (cell in patch.cells) {
+                val p = cell.pos
+                if (!cell.after.isAir || patch.chunk.getHeight(Heightmap.Types.MOTION_BLOCKING, p.x, p.z) != p.y) continue
+                var y = p.y - 1
+                while (y >= level.minY) {
+                    cursor.set(p.x, y, p.z)
+                    if (change(cursor) != OPEN && !patch.chunk.getBlockState(cursor).isAir) break
+                    y--
+                }
+                exposed.put(column(p), y)
+            }
+            if (exposed.isEmpty()) return
+            for (patch in sections.values) for (cell in patch.cells) {
+                if (cell.after.isAir) continue
+                val key = column(cell.pos)
+                if (cell.pos.y > exposed.get(key)) exposed.put(key, cell.pos.y)
+            }
+        }
+    }
+
+    // All snapshot building takes place on the client thread. Once
+    // published the section maps are immutable, including across rebuilds.
+    @Volatile private var cuts = emptyList<Cut>()
+    private var world: ClientLevel? = null
+    private var view: ViewArea? = null
+    private val dirty = LongOpenHashSet()
+    private val waiting = LongOpenHashSet()
+    private val appended = ArrayList<RenderSection>()
+    private class Rebuild(val section: RenderSection, val started: Long) {
+        private val old = section.getSectionMesh()
+        var refresh = false
+        var forced = false
+        fun due(now: Long) = now - started >= (RiftClient.IMPACT_MS - 30) * 1_000_000L
+        fun uploaded(): Boolean {
+            val mesh = section.getSectionMesh()
+            if (mesh === CompiledSectionMesh.EMPTY)
+                return old !== CompiledSectionMesh.EMPTY && old !== CompiledSectionMesh.UNCOMPILED
+            return mesh.compileTaskStartTime >= started
+        }
+    }
+    private val pending = Long2ObjectOpenHashMap<Rebuild>()
+
+    private fun column(pos: BlockPos) = BlockPos.asLong(pos.x, 0, pos.z)
+
+    fun sky(level: ClientLevel, pos: BlockPos, vanilla: Int): Int {
+        val active = cuts
+        if (active.isEmpty()) return vanilla
+        for (i in active.indices.reversed()) {
+            val cut = active[i]
+            if (level !== cut.level || cut.exposed.isEmpty() || cut.change(pos) != OPEN) continue
+            if (pos.y > cut.exposed.get(column(pos))) return 15
+            // Trace through newly opened space only. Take one vanilla
+            // light sample where the ray rejoins the unchanged world.
+            var light = vanilla
+            val probe = BlockPos.MutableBlockPos()
+            val sky = level.lightEngine.getLayerListener(LightLayer.SKY)
+            for (dir in Direction.Plane.HORIZONTAL) {
+                probe.set(pos)
+                for (d in 1 until 15 - light) {
+                    probe.move(dir)
+                    when (cut.change(probe)) {
+                        FILLED -> break
+                        OPEN -> if (probe.y > cut.exposed.get(column(probe))) {
+                            light = 15 - d
+                            break
+                        }
+                        else -> {
+                            light = maxOf(light, sky.getLightValue(probe) - d)
+                            break
+                        }
+                    }
+                }
+            }
+            return light
+        }
+        return vanilla
+    }
+
+    fun show(level: ClientLevel, plane: SlipPlane, plan: RiftPreview) {
+        if (world !== level) reset()
+        world = level
+        val cut = Cut(plan.id, level)
+        val air = Blocks.AIR.defaultBlockState()
+        // All reads use the same unmodified world. In particular, copying
+        // A to B cannot change which material is then copied from B to C.
+        fun stage(positions: LongArray, sourceOffset: BlockPos?) {
+            var previous = Long.MIN_VALUE
+            var patch: Patch? = null
+            for (packed in positions) {
+                val pos = BlockPos.of(packed)
+                val node = SectionPos.asLong(pos)
+                if (node != previous) {
+                    previous = node
+                    patch = if (level.isLoaded(pos)) cut.sections.getOrPut(node) { Patch(level.getChunkAt(pos)) } else null
+                }
+                val section = patch ?: continue
+                val before = section.chunk.getBlockState(pos)
+                if (before.hasBlockEntity()) continue
+                val after = if (sourceOffset == null) air else level.getBlockState(pos.offset(sourceOffset))
+                if (after === before || after.hasBlockEntity() || sourceOffset != null && after.isAir) continue
+                section.add(Cell(pos, before, after))
+                SectionPos.aroundAndAtBlockPos(pos) { cut.touched.add(it) }
+            }
+        }
+        stage(plan.forward, plane.opposite)
+        stage(plan.backward, plane.step)
+        stage(plan.air, null)
+        cut.sections.values.removeIf { it.cells.isEmpty() }
+        if (!cut.sections.isEmpty()) {
+            cut.sunlight()
+            dirty.addAll(cut.touched)
+            cuts = cuts + cut
+        }
+    }
+
+    /** SectionCopy creates a detached palette on the extraction thread.
+     * A previously air-only section has no palette until its first arrival. */
+    fun paint(chunk: LevelChunk, index: Int, original: PalettedContainer<BlockState>?): PalettedContainer<BlockState>? {
+        val active = cuts
+        if (active.isEmpty() || index !in chunk.sections.indices) return original
+        val key = SectionPos.asLong(chunk.pos.x, chunk.getSectionYFromSectionIndex(index), chunk.pos.z)
+        var palette = original
+        for (cut in active) {
+            val patch = cut.sections.get(key) ?: continue
+            if (patch.chunk !== chunk) continue
+            val copy = palette ?: chunk.getSection(index).states.copy()
+            for (cell in patch.cells) {
+                val x = cell.pos.x and 15
+                val y = cell.pos.y and 15
+                val z = cell.pos.z and 15
+                if (chunk.getSection(index).getBlockState(x, y, z) === cell.before)
+                    copy.getAndSetUnchecked(x, y, z, cell.after)
+            }
+            palette = copy
+        }
+        return palette
+    }
+
+    fun projected(node: Long) = cuts.any { it.sections.containsKey(node) }
+
+    fun reject(id: Long, positions: LongArray) {
+        val cut = cuts.firstOrNull { it.id == id } ?: return
+        val rejected = LongOpenHashSet(positions)
+        val keys = LongOpenHashSet()
+        val revised = Cut(id, cut.level, cut.until)
+        revised.touched.addAll(cut.touched)
+        revised.exposed.putAll(cut.exposed)
+        var relight = false
+        for (pos in positions) {
+            keys.add(SectionPos.blockToSection(pos))
+            if (revised.exposed.remove(column(BlockPos.of(pos))) != Int.MAX_VALUE) relight = true
+        }
+        revised.sections.putAll(cut.sections)
+        val iter = keys.iterator()
+        while (iter.hasNext()) {
+            val key = iter.nextLong()
+            val old = cut.sections.get(key) ?: continue
+            val patch = Patch(old.chunk)
+            for (cell in old.cells) {
+                if (rejected.contains(cell.pos.asLong()))
+                    SectionPos.aroundAndAtBlockPos(cell.pos) { dirty.add(it) }
+                else patch.add(cell)
+            }
+            if (patch.cells.isEmpty()) revised.sections.remove(key)
+            else revised.sections.put(key, patch)
+        }
+        cuts = cuts.map { if (it === cut) revised else it }
+        if (relight) cut.touched.forEach { key: Long -> refresh(key) }
+    }
+
+    fun finish(id: Long) {
+        val cut = cuts.firstOrNull { it.id == id } ?: return
+        cuts = cuts - cut
+        if (cut.level !== Minecraft.getInstance().level) return
+        // Let vanilla relight the finished terrain. Only cancellations or
+        // changed blocks require an immediate geometry correction.
+        cut.touched.forEach { key: Long ->
+            if (!projected(key)) waiting.remove(key)
+            refresh(key)
+        }
+        for (patch in cut.sections.values) {
+            for (cell in patch.cells) {
+                if (cut.level.getBlockState(cell.pos) !== cell.after)
+                    SectionPos.aroundAndAtBlockPos(cell.pos) { dirty.add(it) }
+            }
+        }
+    }
+
+    private fun reset() {
+        world = null
+        view = null
+        cuts = emptyList()
+        dirty.clear()
+        waiting.clear()
+        appended.clear()
+        pending.clear()
+    }
+
+    private fun refresh(key: Long) {
+        Minecraft.getInstance().levelExtractor.setSectionDirty(SectionPos.x(key), SectionPos.y(key), SectionPos.z(key))
+    }
+
+    private fun upload(dispatcher: SectionRenderDispatcher, forced: Boolean) {
+        dispatcher.lock()
+        try {
+            // A buffer resize stops a vanilla upload after one layer.
+            // Include cutout and translucent geometry on the final pass.
+            for (layer in ChunkSectionLayer.entries) {
+                dispatcher.uploadTerrainBuffersToGpu()
+                if (!forced || pending.values.none { it.forced && !it.uploaded() }) break
+            }
+        } finally { dispatcher.unlock() }
+    }
+
+    @JvmStatic @SubscribeEvent
+    fun tick(event: ClientTickEvent.Post) {
+        val level = Minecraft.getInstance().level
+        if (world != null && world !== level) return reset()
+        if (level == null) return
+        for (cut in cuts) if (level.gameTime >= cut.until) finish(cut.id)
+        if (cuts.isEmpty() && pending.isEmpty() && dirty.isEmpty()) view = null
+    }
+
+    @JvmStatic @SubscribeEvent(priority = EventPriority.HIGHEST)
+    fun extract(event: ExtractLevelRenderStateEvent) {
+        if (cuts.isEmpty() && dirty.isEmpty() && pending.isEmpty()) return
+        if (world !== event.level) return reset()
+        val renderer = Minecraft.getInstance().levelRenderer
+        val area = renderer.viewArea() ?: return
+        if (area !== view) {
+            // A distance change or resource reload can replace a section
+            // without changing its coordinates. Drop the old GPU handles.
+            view = area
+            pending.keys.forEach { key: Long -> refresh(key) }
+            pending.clear()
+            waiting.clear()
+            for (cut in cuts) dirty.addAll(cut.touched)
+        }
+        val present = visibleNodes(event, area)
+        if (dirty.isEmpty() && pending.isEmpty()) return
+
+        // Don't let normal updates cancel the first mesh. Replay suppressed
+        // edits once it reaches the GPU, including edits unrelated to the spell.
+        event.renderState.sectionUpdateRenderStates.removeIf {
+            val key = it.sectionNode()
+            val task = pending.get(key)
+            if (task != null) task.refresh = true
+            task != null || dirty.contains(key)
+        }
+        val cache = RenderRegionCache()
+        val now = Util.getNanos()
+        if (!pending.isEmpty()) complete(event, cache, now)
+        val iter = dirty.iterator()
+        while (iter.hasNext()) {
+            val key = iter.nextLong()
+            val section = area.getRenderSectionAt(SectionPos.of(key).origin())
+            if (section == null || section.sectionNode != key || !present.contains(key)) {
+                refresh(key)
+                if (projected(key)) waiting.add(key)
+                continue
+            }
+            val extra = ClientHooks.gatherAdditionalRenderers(section.renderOrigin, event.level)
+            val region = cache.createRegion(event.level, key)
+            if (section.getSectionMesh() !== CompiledSectionMesh.EMPTY || projected(key))
+                pending.put(key, Rebuild(section, now))
+            section.compileAsync(region, extra)
+        }
+        dirty.clear()
+    }
+
+    private fun visibleNodes(event: ExtractLevelRenderStateEvent, area: ViewArea): LongOpenHashSet {
+        val visible = Minecraft.getInstance().levelRenderer.visibleSections()
+        val present = LongOpenHashSet(visible.size)
+        for (section in visible) present.add(section.sectionNode)
+        // Vanilla's occlusion graph doesn't yet know about empty sections
+        // receiving a tower or a summit. Include them just for this draw.
+        for (cut in cuts) {
+            for (entry in cut.sections.long2ObjectEntrySet()) {
+                val key = entry.longKey
+                if (present.contains(key)) continue
+                val patch = entry.value
+                val origin = patch.cells.first().pos
+                if (event.level.getChunkAt(origin) !== patch.chunk) continue
+                val section = area.getRenderSectionAt(origin) ?: continue
+                if (section.sectionNode != key || !event.frustum.isVisible(section.boundingBox)) continue
+                present.add(key)
+                appended.add(section)
+                visible.add(section)
+            }
+        }
+        val unseen = waiting.iterator()
+        while (unseen.hasNext()) {
+            val key = unseen.nextLong()
+            if (present.contains(key)) {
+                dirty.add(key)
+                unseen.remove()
+            } else if (!projected(key)) unseen.remove()
+        }
+        return present
+    }
+
+    private fun complete(event: ExtractLevelRenderStateEvent, cache: RenderRegionCache, now: Long) {
+        // Workers may have finished between two frames. Collect their
+        // buffers before deciding whether the render thread must step in.
+        val dispatcher = Minecraft.getInstance().levelRenderer.sectionRenderDispatcher()
+        if (dispatcher != null && pending.values.any { it.due(now) && !it.uploaded() })
+            upload(dispatcher, false)
+        var flush = false
+        val tasks = pending.long2ObjectEntrySet().iterator()
+        while (tasks.hasNext()) {
+            val entry = tasks.next()
+            val key = entry.longKey
+            val task = entry.value
+            if (task.section.sectionNode != key || dirty.contains(key)) {
+                tasks.remove()
+                continue
+            }
+            if (!task.uploaded()) {
+                // Reserve the last part of the 146 ms beat for meshes that
+                // couldn't finish on the worker pool.
+                if (!task.due(now)) continue
+                if (!task.forced) {
+                    val extra = ClientHooks.gatherAdditionalRenderers(task.section.renderOrigin, event.level)
+                    task.section.compileSync(cache.createRegion(event.level, key), extra)
+                    task.forced = true
+                }
+                flush = true
+                continue
+            }
+            if (task.refresh) refresh(key)
+            tasks.remove()
+        }
+        if (flush && dispatcher != null) {
+            upload(dispatcher, true)
+            pending.long2ObjectEntrySet().removeIf {
+                val task = it.value
+                val done = task.forced && (task.uploaded() || task.section.getSectionMesh() === CompiledSectionMesh.EMPTY)
+                if (done && task.refresh) refresh(it.longKey)
+                done
+            }
+        }
+    }
+
+    @JvmStatic @SubscribeEvent
+    fun endFrame(event: RenderFrameEvent.Post) {
+        if (appended.isEmpty()) return
+        val visible = Minecraft.getInstance().levelRenderer.visibleSections()
+        for (i in appended.indices.reversed()) {
+            if (visible.lastOrNull() === appended[i]) visible.removeAt(visible.lastIndex)
+        }
+        appended.clear()
+    }
+}

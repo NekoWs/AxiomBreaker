@@ -38,6 +38,10 @@ import work.nekow.axiombreaker.rift.RiftControl
 import work.nekow.axiombreaker.rift.RiftFault
 import work.nekow.axiombreaker.rift.RiftMove
 import work.nekow.axiombreaker.rift.RiftPlane
+import work.nekow.axiombreaker.rift.RiftPreview
+import work.nekow.axiombreaker.rift.RiftReject
+import work.nekow.axiombreaker.rift.RiftFinish
+import work.nekow.axiombreaker.rift.RiftPlan
 import work.nekow.axiombreaker.rift.RiftSight
 import work.nekow.axiombreaker.rift.RiftSignal
 import work.nekow.axiombreaker.rift.RiftStaff
@@ -57,6 +61,8 @@ object RiftCheck {
         event.registerTest(name, object : FunctionGameTestInstance(ResourceKey.create(Registries.TEST_FUNCTION, name), data) {
             override fun run(helper: GameTestHelper) {
                 geometry()
+                projection()
+                fullProjection()
                 cast(helper)
                 terrain(helper)
                 helper.succeed()
@@ -144,6 +150,134 @@ object RiftCheck {
                 RiftControl.codec.encode(buffer, control)
                 check(RiftControl.codec.decode(buffer) == control)
             }
+            check(!buffer.isReadable)
+        } finally {
+            buffer.release()
+        }
+    }
+
+    private fun projection() {
+        val head = BlockPos(-30_000, 132, 244)
+        val step = BlockPos(11, 6, 0)
+        val row = listOf(Blocks.STONE, Blocks.STONE, Blocks.GRANITE, Blocks.GRANITE).mapIndexed { i, block ->
+            RiftTerrain.Part(head.offset(-step.x * i, -step.y * i, -step.z * i), block.defaultBlockState())
+        }
+        val forward = mutableListOf<Long>()
+        val air = mutableListOf<Long>()
+        RiftPreview.rowChanges(row, step, { forward.add(it) }, { air.add(it) })
+        check(forward == listOf(head.offset(step).asLong(), row[1].pos.asLong()))
+        check(air == listOf(row.last().pos.asLong()))
+        // Even unchanged middle cells are required to admit the entire
+        // chain. A viewer denied any one of them never sees its preview.
+        check(RiftPreview.visibleRow(row, step) { true })
+        for (hidden in row.map { it.pos } + head.offset(step))
+            check(!RiftPreview.visibleRow(row, step) { it != hidden })
+
+        val backward = longArrayOf(BlockPos(29_999_000, -60, -29_999_000).asLong())
+        val preview = RiftPreview(151, forward.sorted().toLongArray(), backward, air.toLongArray())
+        val signal = RiftSignal(2, RiftSignal.Phase.CUT, Vec3.ZERO, Vec3(0.0,0.0,1.0),
+            Vec3(1.0,0.0,1.0), 12, 544, true, preview)
+        val buffer = FriendlyByteBuf(Unpooled.buffer())
+        try {
+            RiftSignal.codec.encode(buffer, signal)
+            val decoded = RiftSignal.codec.decode(buffer)
+            check(decoded.copy(preview = null) == signal.copy(preview = null))
+            val reconstructed = decoded.preview!!
+            check(reconstructed.id == preview.id && reconstructed.forward.contentEquals(preview.forward) &&
+                reconstructed.backward.contentEquals(preview.backward) && reconstructed.air.contentEquals(preview.air))
+            check(!buffer.isReadable)
+
+            val rejected = RiftReject(preview.id, (forward + air + backward.toList()).sorted().toLongArray())
+            RiftReject.codec.encode(buffer, rejected)
+            val cancellation = RiftReject.codec.decode(buffer)
+            check(cancellation.id == rejected.id && cancellation.positions.contentEquals(rejected.positions))
+            val finish = RiftFinish(preview.id)
+            RiftFinish.codec.encode(buffer, finish)
+            check(RiftFinish.codec.decode(buffer) == finish)
+            check(!buffer.isReadable)
+
+            // Reject malformed lengths before allocation or data access.
+            buffer.clear()
+            buffer.writeVarLong(preview.id)
+            buffer.writeVarInt(Int.MAX_VALUE)
+            check(runCatching { RiftReject.codec.decode(buffer) }.isFailure)
+            buffer.clear()
+            buffer.writeVarLong(preview.id)
+            buffer.writeVarInt(0)
+            check(runCatching { RiftReject.codec.decode(buffer) }.isFailure)
+            buffer.clear()
+            buffer.writeVarLong(preview.id)
+            RiftPreview.writePositions(buffer, longArrayOf(123L,123L))
+            check(runCatching { RiftReject.codec.decode(buffer) }.isFailure)
+            buffer.clear()
+            buffer.writeVarLong(preview.id)
+            buffer.writeVarInt(RiftPlan.MAX_BLOCKS + 1)
+            check(runCatching { RiftPreview.read(buffer) }.isFailure)
+        } finally {
+            buffer.release()
+        }
+    }
+
+    private fun fullProjection() {
+        // Saturate both independent plan bounds using real BlockPos packing.
+        // The dense grid spans x=0 and negative z, while the 64 reserved
+        // central x columns contain two far-apart z positions each. Those
+        // sparse columns explicitly exercise four-byte VarLong deltas.
+        val forward = LongArray(RiftPlan.MAX_BLOCKS / 2)
+        val backward = LongArray(RiftPlan.MAX_BLOCKS - forward.size)
+        val air = LongArray(RiftPlan.MAX_BLOCKS + RiftPlan.MAX_EXCAVATION)
+        var tail = 0
+        fun source(index: Int, count: Int, y: Int): BlockPos {
+            val sparse = index - (count - 128)
+            if (sparse >= 0)
+                return BlockPos(-32 + sparse / 2, y, if (sparse % 2 == 0) -590 else -60)
+            val column = index / 96
+            val x = if (column < 256) column - 288 else column - 224
+            return BlockPos(x, y, -520 + 4 * (index % 96))
+        }
+        for (i in forward.indices) {
+            val pos = source(i, forward.size, -20)
+            forward[i] = pos.offset(11, 6, 0).asLong()
+            air[tail++] = pos.asLong()
+        }
+        for (i in backward.indices) {
+            val pos = source(i, backward.size, -21)
+            backward[i] = pos.offset(-11, -6, 0).asLong()
+            air[tail++] = pos.asLong()
+        }
+        // 256 x columns, eight z rows, sixteen y layers per fault.
+        for (i in 0 until RiftPlan.MAX_EXCAVATION)
+            air[tail++] = BlockPos(-288 + i / 128, -30 - i % 16, -520 + i / 16 % 8).asLong()
+        check(tail == air.size)
+
+        fun sortedUniqueWithSparseDelta(positions: LongArray) {
+            positions.sort()
+            var fourByte = false
+            for (i in 1 until positions.size) {
+                check(positions[i] > positions[i - 1])
+                val delta = positions[i] - positions[i - 1]
+                if (delta in (1L shl 21) until (1L shl 28)) fourByte = true
+            }
+            check(fourByte) { "Full projection did not exercise four-byte coordinate deltas" }
+        }
+        sortedUniqueWithSparseDelta(forward)
+        sortedUniqueWithSparseDelta(backward)
+        sortedUniqueWithSparseDelta(air)
+
+        val preview = RiftPreview(Long.MAX_VALUE, forward, backward, air)
+        val signal = RiftSignal(Int.MAX_VALUE, RiftSignal.Phase.CUT, Vec3(.5, -19.38, -599.5),
+            Vec3(-.25, .0, 1.0), Vec3(.25, .0, 1.0), Int.MAX_VALUE, RiftPlane.MAX_REACH, true, preview)
+        val buffer = FriendlyByteBuf(Unpooled.buffer(1 shl 20))
+        try {
+            RiftSignal.codec.encode(buffer, signal)
+            val size = buffer.readableBytes()
+            // Leave room for the payload identifier and framing as well.
+            check(size + 64 < 1 shl 20) { "Full CUT payload exceeded 1 MiB: $size bytes" }
+            val decoded = RiftSignal.codec.decode(buffer)
+            check(decoded.copy(preview = null) == signal.copy(preview = null))
+            val reconstructed = decoded.preview!!
+            check(reconstructed.id == preview.id && reconstructed.forward.contentEquals(forward) &&
+                reconstructed.backward.contentEquals(backward) && reconstructed.air.contentEquals(air))
             check(!buffer.isReadable)
         } finally {
             buffer.release()
@@ -336,6 +470,11 @@ object RiftCheck {
             fun checkRollback(cost: Int, vararg positions: BlockPos) {
                 val row = positions.map { RiftTerrain.Part(it, level.getBlockState(it)) }
                 val target = positions.first().offset(step)
+                job.rows.add(row)
+                val preview = RiftPreview.forViewer(job, player) ?: error("Visible rollback row was not projected")
+                job.rows.removeLast()
+                val changes = (preview.forward + preview.backward + preview.air).toSet()
+                check(target.asLong() in changes && row.last().pos.asLong() in changes)
                 var writes = 0
                 check(RiftMove.commit(level, job, row) { writes += it } == 0)
                 check(cost == writes && level.getBlockState(target).isAir)
