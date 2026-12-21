@@ -4,12 +4,12 @@ import net.minecraft.core.BlockPos
 import net.minecraft.world.phys.Vec3
 import kotlin.math.*
 
-/** An oblique blade meeting the ground leaves a sloping scarp. Lock
- * the strike to the contact elevation: following every surface height
- * independently would bend the line around roofs and skip terrain steps. */
+/** Extrude the line where the blade enters the ground down its plane.
+ * Both banks travel forward. Expose the mouth, but keep the far bank
+ * intact above the underground part of the cut. */
 internal object RiftCliff {
     private const val SAFE_RADIUS = 3.0
-    private const val MAX_WIDTH = 20.0
+    private const val MAX_DEPTH = 47
 
     // Sample the gesture itself, not the much wider damage fan. A wall
     // in front of a level sweep must not turn it into a ground strike.
@@ -46,16 +46,19 @@ internal object RiftCliff {
         return null
     }
 
-    private class Column(val surface: BlockPos, val depth: Int, val priority: Double)
+    class Column(val surface: BlockPos, val top: Int, val bottom: Int, val priority: Double, val graze: Boolean)
 
-    fun trace(cut: RiftPlane, surface: (Int, Int) -> Int?, emit: (BlockPos, Int) -> Unit): Boolean {
+    fun trace(cut: RiftPlane, surface: (Int, Int) -> Int?, graze: Boolean = false, emit: (Column) -> Unit): Boolean {
         val n = if (cut.normal.y < 0) cut.normal.reverse() else cut.normal
         val h = hypot(n.x, n.z)
-        if (!cut.sweepsGround || h < .025) return false
+        if ((!cut.sweepsGround && !graze) || h < .025) return false
         val hit = contact(cut, surface) ?: return false
-        // The exposed face runs farther along a shallow swing. Looking
-        // down steeply brings it close to vertical without an overhang.
-        val incline = ((cut.pitch - 6.0) / 62.0).coerceIn(0.0, 1.0)
+        val entry = floor(hit.y - 1e-6).toInt()
+        // On the actual blade, every block down advances n.y / h blocks.
+        // Compress very shallow angles smoothly towards 2:1 so a grazing
+        // cut still reaches depth within the player's loaded terrain.
+        val slope = n.y / h
+        val advance = if (slope > 1.0) 2.0 - 1.0 / slope else max(.16, slope)
         // The horizontal component of the upward normal points downhill.
         // March along the dominant tangent axis so every x/z is unique.
         val ux = n.x / h
@@ -67,17 +70,21 @@ internal object RiftCliff {
         val origin = if (acrossX) hit.z else hit.x
         val eyeAlong = if (acrossX) cut.eye.z else cut.eye.x
         val radius = ceil(cut.reach).toInt()
-        val span = ceil(MAX_WIDTH / abs(across)).toInt()
+        val start = -7.0 / across
+        val end = (20.0 + (if (graze) 16 else MAX_DEPTH) * advance) / across
+        val low = floor(min(start, end)).toInt()
+        val high = ceil(max(start, end)).toInt()
         val columns = ArrayList<Column>()
         for (row in floor(eyeAlong).toInt() - radius..floor(eyeAlong).toInt() + radius) {
             val line = floor(center - (row + .5 - origin) * along / across).toInt()
-            for (col in line - span..line + span) {
+            for (col in line + low..line + high) {
                 val x = if (acrossX) col else row
                 val z = if (acrossX) row else col
                 val dx = x + .5 - cut.eye.x
                 val dz = z + .5 - cut.eye.z
-                if (dx * dx + dz * dz < SAFE_RADIUS * SAFE_RADIUS ||
-                    !cut.contains(dx, hit.y - cut.eye.y, dz, .6)) continue
+                // At steep pitches the 3D fan also contains ground behind
+                // the caster. Never open a second lip across their feet.
+                if (dx * dx + dz * dz < SAFE_RADIUS * SAFE_RADIUS || dx * ux + dz * uz < 0) continue
                 val u = x + .5 - hit.x
                 val v = z + .5 - hit.z
                 val t = u * uz - v * ux
@@ -85,33 +92,35 @@ internal object RiftCliff {
                 // Spend most of the volume near the impact, then narrow
                 // the distant wings without truncating the centre line.
                 val strength = 1.0 / (1.0 + t * t / 1444.0)
-                val run = (1.5 + 11.5 * (1.0 - incline)) * strength
-                val width = 3.5 + 12.0 * strength + .54 * run + .7 * sin(t * .19)
-                val lip = -.18 * width + .6 * sin(t * .10) + .32 * sin(t * .47)
-                val f = (d - lip) / width
-                if (f !in 0.0..1.0) continue
+                val width = if (graze) 4.0 + 2.5 * strength else 4.5 + 13.0 * strength + .6 * sin(t * .19)
+                val lip = -.29 * width + .55 * sin(t * .10) + .3 * sin(t * .47)
+                val depth = if (graze) (10.0 + 6.0 * strength).roundToInt()
+                    else (16.0 + 27.0 * strength + 2.2 * sin(t * .16) + 1.1 * sin(t * .53))
+                        .roundToInt().coerceAtMost(MAX_DEPTH)
+                // Both edges advance with depth. The near edge catches up
+                // gradually, leaving a narrowing but connected opening.
+                // Solve for q once per x/z, avoiding gaps and duplicate edits.
+                val taper = min(advance * .35, (width - 3.0) * .31 / depth)
+                val first = max(0, ceil((d - lip - width) / (advance - taper)).toInt())
+                val last = min(depth - 1, floor((d - lip) / (advance + taper)).toInt())
+                if (first > last) continue
                 val y = surface(x, z) ?: continue
-                // Carve the incline from the surface down so no shelf
-                // of earth is left hanging above the cut.
-                val relief = 16.0 + 27.0 * strength + 2.2 * sin(t * .16) + 1.1 * sin(t * .53)
-                val near = .26 + 2.3 * f
-                val far = .05 + (1.0 - f) * width / max(1.0, run)
-                val profile = minOf(near, far, 1.0)
-                // Keep the bottom below the contact level even where a
-                // building or a rise in the land elevates the height map.
-                val height = (y + 1 - floor(hit.y).toInt()).coerceIn(0, 48)
-                val depth = (relief * profile).roundToInt() + height
-                // Reserve a continuous deep centre on both distant wings
-                // before widening them. Near sections get the full profile.
-                val margin = max(0.0, abs(f - .56) * width - 1.2)
-                val priority = max(0.0, abs(t) - 28.0) * margin + abs(t) * .001
-                columns.add(Column(BlockPos(x, y, z), depth, priority))
+                var top = min(y, entry - first)
+                var bottom = entry - last
+                while (top >= bottom && !cut.contains(dx, top + .5 - cut.eye.y, dz, .6)) top--
+                while (bottom <= top && !cut.contains(dx, bottom + .5 - cut.eye.y, dz, .6)) bottom++
+                if (top < bottom) continue
+                // A thin lip would leave a sheet of floating turf or snow.
+                if ((!graze && top == entry) || y - top < 3) top = y
+                if (graze) bottom = max(bottom, top - 15)
+                val priority = abs(t) + .65 * (entry - top).coerceAtLeast(0)
+                columns.add(Column(BlockPos(x, y, z), top, bottom, priority, graze))
             }
         }
         // Never fall back to lifting the terrain if an edge is unloaded,
         // a column is protected, or the excavation budget is exhausted.
         columns.sortBy { it.priority }
-        for (column in columns) emit(column.surface, column.depth)
+        for (column in columns) emit(column)
         return true
     }
 }

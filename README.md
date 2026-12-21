@@ -41,9 +41,9 @@ Minecraft Java 26.3 · NeoForge 26.3.0.101 · ParticleDrawing 1.0.37-ALPHA · Ko
 
 开启地形破坏后，客户端在黑白冲击帧内把视野中参与这一刀的山体、建筑和地裂一起画到最终位置。恢复彩色时就能看到断面，切开的部分会留在错开的位置。服务端仍然分批改动方块，碰撞和挖掘判定随每批更新生效。保护规则拒绝移动或施法中断时，画面会按服务端确认的结果修正。
 
-低头横扫时，同一刀可以错开山体、切断平地。刀线穿过高出脚下地面约 6 格以上的山体或高墙时，会尝试沿切面移动凸起的部分。平地和低矮地形从地表向下断开，露出斜向崖壁。俯角越浅，远侧坡面越长，越朝下劈，崖壁越陡。平地近处的断口通常宽约 16 至 22 格，深处约 40 至 46 格，两端逐渐收窄。脚下水平半径 3 格内的地面会保留。
+低头横扫时，同一刀可以错开山体、切断平地。刀线穿过高出脚下地面约 6 格以上的山体或高墙时，会尝试沿切面移动凸起的部分。刀线切入平地后，裂缝沿切面斜向前方贯入，越深越窄，远侧地表留在裂缝上方。视角越平，裂缝向前延伸得越远，越朝下劈，裂缝越陡。地层足够厚时，中央可深入约 40 至 46 格。脚下水平半径 3 格内的地面会保留。
 
-平视横扫或斜着扫过水平线时，优先切开面前的山体和建筑。如果斜刀只扫到地面，刀尖会沿实际交线留下较窄的裂缝。
+平视横扫或斜着扫过水平线时，优先切开面前的山体和建筑。如果只有刀尖斜着扫到地面，会沿刀面向前切出一道窄缝，最深约 16 格。
 
 朝前竖划会在地面留下纵向裂谷。平地上的纵向裂谷通常宽约 5 至 7 格，中心最深 16 格。高出施法者的山脊会沿切面继续向下切，最多额外贯穿 96 格。矿石、黑曜石、金块和建筑材料都能被斩开。遇到基岩等不可破坏方块时，该列停止向下开挖。
 
@@ -150,7 +150,7 @@ Gradle 默认直接加载同级工程的 `../ParticleDrawing/build/libs/particle
 - `./gradlew.bat build` 输出正式模组至 `build/libs/`。
 - `python tools/audio/mix_rift.py` 重混错界，`python tools/audio/mix_starfire_abyss.py` 重混焚星逆卷和深渊凝视，`python tools/audio/mix_tianlu.py` 重混归于无名和九重琉璃。五门法术均使用本地 Stable Audio 3 Medium 分轨。依赖、分轨和试听路径见[音效制作说明](tools/audio/README.md)。
 
-错界的输入、服务端结算和客户端绘制位于 `rift/`。`RiftPlane.kt` 确定扇形切面，`RiftSight.kt` 限定可用区块，`SlipPlane.kt` 计算两侧的方块位移。`RiftPlan.kt` 统一规划方块移动与开挖，`RiftCliff.kt` 计算斜向断崖，`RiftFault.kt` 追踪窄裂谷。`RiftTerrain.kt` 分批调度，`RiftMove.kt` 处理保护事件、方块更新和回滚。`RiftPreview.kt` 随出刀消息发送玩家已加载范围内的位移和开挖坐标。`RiftProjection.kt` 把变化写入地形渲染用的方块副本，实际世界仍由原版区块更新同步。`RiftArt.kt` 和 `RiftDebris.kt` 负责 ParticleDrawing 的金线、裂口、碎片和尘雾。`GlassOptics.kt` 与九重琉璃共用颜色和深度副本以及 `core/prism` 着色器。
+错界的输入、服务端结算和客户端绘制位于 `rift/`。`RiftPlane.kt` 确定扇形切面，`RiftSight.kt` 限定可用区块，`SlipPlane.kt` 计算两侧的方块位移。`RiftPlan.kt` 统一规划方块移动与开挖，`RiftCliff.kt` 计算斜向裂缝的上下边界，`RiftFault.kt` 追踪竖劈留下的裂谷。`RiftTerrain.kt` 分批调度，`RiftMove.kt` 处理保护事件、方块更新和回滚。`RiftPreview.kt` 随出刀消息发送玩家已加载范围内的位移和开挖坐标。`RiftProjection.kt` 把变化写入地形渲染用的方块副本，实际世界仍由原版区块更新同步。`RiftArt.kt` 和 `RiftDebris.kt` 负责 ParticleDrawing 的金线、裂口、碎片和尘雾。`GlassOptics.kt` 与九重琉璃共用颜色和深度副本以及 `core/prism` 着色器。
 
 「焚星逆卷」的五段音效从第 0、110、204、274、328 刻播放。火焰和风声在两侧加速交替，三次对撞逐次加重。星核收紧后静默 0.25 秒，超新星和回流引发两次音爆。`starfire/StormScene.kt` 统一管理场景时钟和图层，`Upheaval.kt` 绘制地表与浮石，`Firestorm.kt` 绘制风柱和环流，`StormFront.kt` 绘制云层与空中对撞，`Supernova.kt` 负责星核、冲击波与回流。
 

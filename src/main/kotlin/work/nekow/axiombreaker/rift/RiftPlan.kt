@@ -49,7 +49,7 @@ internal class RiftPlan(private val level: ServerLevel, private val job: Slice) 
     fun collect() {
         // Reserve the ground under the blade, then let the same stroke
         // displace exposed ridges and buildings above the local foundation.
-        job.cliff = RiftCliff.trace(cut, sight::surface, ::cliff)
+        job.cliff = RiftCliff.trace(cut, sight::surface, emit = ::cliff)
         if (job.cliff) {
             // Share the existing packet budget between both operations.
             moveLimit -= excavated
@@ -81,7 +81,7 @@ internal class RiftPlan(private val level: ServerLevel, private val job: Slice) 
         // One end of a diagonal can catch the ground even if the other
         // points skyward. Only nick the ground if nothing else was hit.
         if (!job.busy && !job.cliff && !cut.upright && cut.dipsDown)
-            RiftFault.trace(cut, sight::surface, ::fault)
+            RiftCliff.trace(cut, sight::surface, graze = true, emit = ::cliff)
     }
 
     // Only the snow touching a snowy surface is bound to that surface.
@@ -125,12 +125,19 @@ internal class RiftPlan(private val level: ServerLevel, private val job: Slice) 
         return plane.inGap(foot) || plane.stepAt(foot) != plane.stepAt(crest)
     }
 
-    private fun cliff(surface: BlockPos, depth: Int) {
-        if (excavated >= MAX_CLIFF) return
-        val top = sight.cliffTop(surface)
+    private fun cliff(slice: RiftCliff.Column) {
+        val limit = if (slice.graze) MAX_EXCAVATION else MAX_CLIFF
+        if (excavated >= limit) return
+        val surface = slice.surface
+        val open = slice.top == surface.y
+        val top = when {
+            !open -> slice.top
+            slice.graze -> surface.y + cover(surface).size
+            else -> sight.cliffTop(surface)
+        }
         // A canopy or a floating roof cannot shield the floor beneath
         // it. Require real, movable relief where the ridge meets its base.
-        if (raised(surface.x, surface.z, surface.y)) {
+        if (open && !slice.graze && raised(surface.x, surface.z, surface.y)) {
             val foot = BlockPos(surface.x, floor + 1, surface.z)
             val state = read(foot)
             if (state != null && plane.includes(foot) && RiftMove.movable(level, foot, state)) {
@@ -138,8 +145,18 @@ internal class RiftPlan(private val level: ServerLevel, private val job: Slice) 
                 return
             }
         }
+        // A buried slice starts inside the rock. Do not tunnel under
+        // bedrock by skipping the solid cap above its upper boundary.
+        if (!open) {
+            val probe = BlockPos.MutableBlockPos(surface.x, surface.y, surface.z)
+            for (y in surface.y downTo top + 1) {
+                probe.setY(y)
+                val state = read(probe) ?: return
+                if (!state.isAir && !RiftMove.breakable(level, probe, state)) return
+            }
+        }
         ground.put(BlockPos.asLong(surface.x, 0, surface.z), top)
-        val bottom = maxOf(level.minY, surface.y - depth + 1)
+        val bottom = maxOf(level.minY, slice.bottom)
         val column = ArrayDeque<Part>()
         for (y in top downTo bottom) {
             val pos = BlockPos(surface.x, y, surface.z)
@@ -147,7 +164,7 @@ internal class RiftPlan(private val level: ServerLevel, private val job: Slice) 
             if (state.isAir) continue
             if (!RiftMove.breakable(level, pos, state)) break
             append(column, pos, state)
-            if (++excavated == MAX_CLIFF) break
+            if (++excavated == limit) break
         }
         if (column.isNotEmpty()) job.faults.add(column)
     }

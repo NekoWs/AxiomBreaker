@@ -143,10 +143,12 @@ object RiftCheck {
         check(kotlin.math.abs(Vec3.atLowerCornerOf(slip.step).dot(slip.normal) - 6.0) <= .87)
         val sloped = cells(tilted)
         check(sloped.isNotEmpty() && sloped == cells(RiftPlane.between(eye, diagonal, a, 56.0)!!))
-        fun scarp(blade: RiftPlane, terrain: (Int, Int) -> Int?): Map<BlockPos, Int> {
-            val shape = mutableMapOf<BlockPos, Int>()
-            val active = RiftCliff.trace(blade, terrain) { pos, depth ->
-                check(pos.distToCenterSqr(eye) >= 9.0 && shape.put(pos, depth) == null)
+        fun scarp(blade: RiftPlane, terrain: (Int, Int) -> Int?): Map<BlockPos, IntRange> {
+            val shape = mutableMapOf<BlockPos, IntRange>()
+            val active = RiftCliff.trace(blade, terrain) { column ->
+                val pos = column.surface
+                check(column.bottom <= column.top && column.top <= pos.y)
+                check(pos.distToCenterSqr(eye) >= 9.0 && shape.put(pos, column.bottom..column.top) == null)
             }
             check(active == shape.isNotEmpty())
             return shape
@@ -154,7 +156,7 @@ object RiftCheck {
         for (blade in listOf(horizontal, vertical))
             check(scarp(blade) { _, _ -> 121 }.isEmpty())
         fun swipe(start: Float, end: Float, yaw: Float = 35f) = RiftPlane.between(eye,
-            Entity.calculateViewVector(start, yaw), Entity.calculateViewVector(end, -yaw), 80.0)!!
+            Entity.calculateViewVector(start, yaw), Entity.calculateViewVector(end, -yaw), 128.0)!!
         for (blade in listOf(swipe(-8f, 8f), swipe(8f, -8f), swipe(-3f, 20f),
             swipe(-1f, 2f), swipe(4f, 4f, 75f))) {
             check(scarp(blade) { _, _ -> 121 }.isEmpty()) { "A level or cross-horizon sweep dug a cliff" }
@@ -162,14 +164,25 @@ object RiftCheck {
         val shallow = scarp(swipe(12f, 12f)) { _, _ -> 121 }
         check(shallow == scarp(swipe(12f, 12f, -35f)) { _, _ -> 121 })
         val steep = scarp(swipe(58f, 58f)) { _, _ -> 121 }
-        fun ramp(shape: Map<BlockPos, Int>) = shape.filterKeys { it.x == 2 }.values.count { it in 8..30 }
-        check(shallow.values.max() >= 38 && steep.values.max() >= 38 && ramp(shallow) >= ramp(steep) + 3) {
-            "The ground face did not steepen with pitch"
+        fun travel(shape: Map<BlockPos, IntRange>): Double {
+            val section = shape.filterKeys { it.x == 2 }
+            val rows = (0..38).map { depth ->
+                val row = section.filterValues { 121 - depth in it }.keys.map { it.z }.sorted()
+                check(row.size >= 4 && row.last() - row.first() + 1 == row.size) { "Broken fissure at $depth: $row" }
+                row.first()..row.last()
+            }
+            check(rows.zipWithNext().all { (a, b) -> b.first in a && b.last >= a.last }) {
+                "Disconnected or reversed fissure: $rows"
+            }
+            return rows.last().average() - rows.first().average()
+        }
+        check(travel(shallow) > 50 && travel(steep) in 12.0..28.0) {
+            "The fissure should advance farther at a shallow pitch"
         }
         check(scarp(tilted) { _, _ -> null }.isEmpty())
         val hill = { x: Int, z: Int -> if (z >= 5) 126 + x / 5 else 121 }
         val uphill = scarp(tilted, hill)
-        check(uphill.size > 160 && uphill.values.max() >= 36)
+        check(uphill.size > 160 && uphill.values.minOf { it.first } < 100)
         check(uphill == scarp(RiftPlane.between(eye, diagonal, a, 56.0)!!, hill)) {
             "The reverse diagonal stroke selected a different hillside"
         }
@@ -1100,6 +1113,8 @@ object RiftCheck {
         val cp = player.chunkPosition()
         for (x in cp.x - 2..cp.x + 2) for (z in cp.z - 2..cp.z + 3) level.getChunk(x, z)
         val base = BlockPos.containing(root).below()
+        // Only the first 29 blocks of this fixture are block-ticking.
+        // The longer descent is checked without a chunk boundary in geometry().
         val terrain = buildMap {
             for (x in -12..12) for (z in -2..28) {
                 val surface = if (x in 4..8 && z in 9..15) 1 else 0
@@ -1111,6 +1126,7 @@ object RiftCheck {
                 put(base.offset(x, 1, z), Blocks.SNOW.defaultBlockState())
             }
             put(base.offset(9, -5, 13), Blocks.BEDROCK.defaultBlockState())
+            put(base.offset(11, -3, 27), Blocks.BEDROCK.defaultBlockState())
             put(base.offset(-9, 10, 12), Blocks.BRICKS.defaultBlockState())
             // A small masonry building over the expected incision.
             for (x in -3..3) for (z in 12..16) for (y in 1..4) {
@@ -1127,8 +1143,22 @@ object RiftCheck {
             val diagonal = RiftPlane.between(player.eyePosition,
                 Entity.calculateViewVector(-3f, 35f), Entity.calculateViewVector(20f, -35f))!!
             val graze = checkNotNull(RiftTerrain.plan(player, diagonal, stack)) { "Diagonal missed bare ground" }
-            check(!graze.cliff && graze.rows.isEmpty() && graze.faults.any { it.size >= 10 } &&
-                graze.faults.all { it.size <= 16 }) { "Grazing slash should leave only a narrow fault" }
+            check(!graze.cliff && graze.rows.isEmpty() &&
+                graze.faults.any { it.first().pos.y < base.y && it.last().pos.y <= base.y - 12 } &&
+                graze.faults.all { it.last().pos.y > base.y - 16 }) { "Grazing slash should enter on a shallow diagonal" }
+            val mouth = graze.faults.first { it.first().pos.y == base.y }.first().pos
+            val highRoof = mouth.above(40)
+            check(level.getBlockState(highRoof).isAir)
+            try {
+                level.setBlockAndUpdate(highRoof, Blocks.BRICKS.defaultBlockState())
+                val under = checkNotNull(RiftTerrain.plan(player, diagonal, stack))
+                val preview = checkNotNull(RiftPreview.forViewer(under, player))
+                check(mouth.asLong() in preview.air && highRoof.asLong() !in preview.air) {
+                    "A grazing cut jumped up to a detached roof"
+                }
+            } finally {
+                level.setBlockAndUpdate(highRoof, Blocks.AIR.defaultBlockState())
+            }
             for ((pos, state) in terrain) if (pos.y > base.y) level.setBlockAndUpdate(pos, state)
             val sight = RiftSight(player)
             check(terrain.keys.all(sight::valid)) {
@@ -1163,7 +1193,7 @@ object RiftCheck {
                 val destination = crest.offset(mixed.plane.stepAt(crest))
                 check(crest.asLong() in both.air && destination.asLong() in both.forward) { "No ridge displacement" }
                 check(base.offset(0, 0, 10).asLong() !in both.air &&
-                    base.offset(-9, -10, 12).asLong() in both.air) { "Failed to separate the ridge from the plain" }
+                    base.offset(-9, -10, 28).asLong() in both.air) { "Failed to separate the ridge from the plain" }
                 val edits = both.air + both.forward + both.backward
                 check(edits.toSet().size == edits.size) { "Overlapping ground and ridge edits" }
                 val arrivals = (both.forward + both.backward).map { BlockPos.of(it) }
@@ -1190,10 +1220,12 @@ object RiftCheck {
             check((0..4).all { base.offset(9, -it, 13).asLong() in removed } &&
                 (5..44).none { base.offset(9, -it, 13).asLong() in removed }) { "Cliff passed through bedrock" }
             check((-8..-5).all { base.offset(it, 1, 12).asLong() in removed })
-            check(base.offset(-9, 10, 12).asLong() in removed && base.offset(-9, -10, 12).asLong() in removed) {
+            check(base.offset(-9, 10, 12).asLong() in removed && base.offset(-9, -3, 12).asLong() in removed) {
                 "A floating roof shielded the ground"
             }
 
+            check((0..44).none { base.offset(11, -it, 27).asLong() in removed } &&
+                base.offset(10, -10, 27).asLong() in removed) { "Buried fissure bypassed a bedrock cap" }
             check(stack.use(level, player, InteractionHand.MAIN_HAND).consumesAction())
             snap(-36f)
             player.releaseUsingItem()
@@ -1205,36 +1237,28 @@ object RiftCheck {
             }
             for (pos in preview.air) check(level.getBlockState(BlockPos.of(pos)).isAir)
 
-            var deepSections = 0
             var minWidth = Int.MAX_VALUE
-            var peak = 0
+            var minTravel = Int.MAX_VALUE
             for (x in -10..10) {
-                val opened = mutableListOf<Int>()
-                var deepest = 0
-                for (z in 1..27) {
-                    var depth = 0
-                    var remainingRock = false
-                    for (y in 4 downTo -44) {
-                        val pos = base.offset(x, y, z)
-                        if (pos !in terrain) continue
-                        if (level.getBlockState(pos).isAir) {
-                            check(!remainingRock) { "Cliff undercut its own roof at $pos" }
-                            if (y <= 0) depth++
-                        } else remainingRock = true
-                    }
-                    if (depth > 0) opened.add(z)
-                    deepest = maxOf(deepest, depth)
+                fun opening(depth: Int): List<Int> = (1..28).filter {
+                    level.getBlockState(base.offset(x, -depth, it)).isAir
                 }
+                val opened = opening(0)
                 check(opened.size >= 8 && opened.last() - opened.first() + 1 == opened.size) {
                     "Interrupted or narrow cliff at x=$x: $opened"
                 }
-                if (deepest >= 28) deepSections++
+                val deep = opening(11)
+                check(deep.size >= 4 && deep.last() - deep.first() + 1 == deep.size) { "Broken lower cut: $deep" }
+                check(deep.takeLast(4).all { z -> !level.getBlockState(base.offset(x, 0, z)).isAir } &&
+                    opened.take(8).all { z -> !level.getBlockState(base.offset(x, -11, z)).isAir }) {
+                    "The cut still goes straight down or removes the far bank"
+                }
+                minTravel = minOf(minTravel, deep.first() - opened.first())
                 minWidth = minOf(minWidth, opened.size)
-                peak = maxOf(peak, deepest)
             }
-            println("Rift cliff: ${removed.size} cells, minimum width $minWidth, maximum depth $peak, deep sections $deepSections/21")
-            check(deepSections >= 16) { "Only $deepSections of 21 sections reach 28 blocks deep" }
-            check(terrain.filterKeys { it.z <= base.z || it.z == base.z + 28 }
+            println("Rift incline: ${removed.size} cells, minimum width $minWidth, forward travel at depth 11 >= $minTravel")
+            check(minTravel >= 15)
+            check(terrain.filterKeys { it.z <= base.z || it.z == base.z + 28 && it.y == base.y }
                 .all { (pos, state) -> level.getBlockState(pos) === state }) {
                 "Cliff damaged the far side or ground beneath the caster"
             }
