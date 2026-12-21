@@ -104,7 +104,7 @@ internal object RiftClient {
             val tip = if (local) player.lookAngle else player.getViewVector(partial)
             val cut = RiftPlane.between(eye, start, tip)
             frame.local(eye.subtract(origin).effectVec()) { stage ->
-                if (cut == null) RiftArt.pin(stage, eye, tip)
+                if (cut == null) RiftArt.pin(stage, tip)
                 else RiftArt(cut, stage, null).draw()
             }
         }
@@ -252,7 +252,7 @@ internal object RiftClient {
             RiftSignal.Phase.CUT -> RiftPlane.between(signal.eye, signal.start, signal.end, signal.reach.toDouble())
                 ?.let { cut ->
                     if (signal.terrain && signal.preview != null)
-                        RiftProjection.show(level, SlipPlane(cut), signal.preview)
+                        RiftProjection.show(level, signal.preview)
                     strike(cut, player.id == signal.caster, signal.terrain)
                 }
         }

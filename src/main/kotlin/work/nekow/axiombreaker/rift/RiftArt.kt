@@ -1,10 +1,8 @@
 package work.nekow.axiombreaker.rift
 
 import net.minecraft.world.phys.Vec3
-import work.nekow.axiombreaker.blend
 import work.nekow.axiombreaker.ease
 import work.nekow.axiombreaker.effectVec
-import work.nekow.axiombreaker.glass.GlassOptics
 import work.nekow.particledrawing.api.procedural.*
 import work.nekow.particledrawing.math.Vec3 as Point
 import kotlin.math.*
@@ -20,15 +18,15 @@ internal fun advance(u: Double) = 1 - (1 - u.coerceIn(.0, 1.0)).pow(1.8)
 internal fun ink(color: Int, strength: Double = 1.0) =
     (color and 0xffffff) or ((strength.coerceIn(.0, 1.0) * 255).roundToInt() shl 24)
 
-/** The optical seam wraps around the observer in the stroke plane. The
- * travelling front and the stone fragments stay inside the actual hit fan. */
+/** The luminous blade follows the stroke plane. Travelling fronts and
+ * stone fragments stay inside the actual hit fan. */
 internal class RiftArt(
     private val cut: RiftPlane, private val stage: ProceduralFrame, private val debris: RiftDebris?,
 ) {
     private val held = debris == null
     private val t = debris?.age(stage.age) ?: stage.age
     private val concurrent = ClientProceduralScenes.activeCount("axiombreaker")
-    // Reserve room for a complete pair of lips on every stroke. Reduce the
+    // Reserve room for the complete blade line on every stroke. Reduce the
     // sampling density and loose particles first when a crowd casts together.
     private fun count(full: Int, combo: Int, crowd: Int) = when {
         concurrent > 7 -> crowd
@@ -37,11 +35,8 @@ internal class RiftArt(
     }
     private val force = cut.tension
     private val flash = if (held) .0 else 1 - ease((t - .3) / 2.9)
-    private val tear = if (held) .0 else ease((t + .4) / 3.8)
-    private val seal = if (held) .0 else ease((t - 3.8) / 9.0)
     private val life = if (held) 1.0 else 1 - ease((t - 9) / 7)
-    private val gap = if (held) .0015 + .0034 * force else
-        (.004 + tear * (.023 + .017 * exp(-.42 * max(.0, t - 3.0)))) * (1 - seal)
+    private val gap = if (held) .0015 + .0034 * force else .002 * life
     private val steps = count(196, 100, 46)
     private val span = PI
     private val angle = atan(cut.slope)
@@ -65,13 +60,6 @@ internal class RiftArt(
     }
 
     fun draw() {
-        if (gap > .0001) {
-            stage.layer("rift", solid) { c ->
-                banks(c)
-                if (!held) stars(c)
-            }
-            optics()
-        }
         if (held || t < 18) stage.layer("filaments", alpha, ProceduralPriority.OUTLINE) { c ->
             wires(c)
             if (held) knots(c) else if (debris?.terrain == true) eject(c)
@@ -91,43 +79,6 @@ internal class RiftArt(
             }
             stage.layer("dust", alpha, ProceduralPriority.DETAIL) { c ->
                 debris.dust(c, t, count(100, 43, 15) / 100.0)
-            }
-        }
-    }
-
-    private fun optics() {
-        val strength = if (held) .015 + .044 * force else
-            (.34 + .66 * ease(t / 3.4)) * (1 - ease((t - 3.4) / 8.2))
-        val width = if (held) .15 else 1.32
-        val reverse = cut.reverseBank != cut.reverseLift
-        for (side in signs) {
-            fun knot(x: Double, y: Double) = cut.eye.add(cut.offset(x * FRONT, side * y * FRONT, FRONT))
-            GlassOptics.shear(knot(-8.0, gap), knot(8.0, gap), knot(-8.0, gap + width),
-                knot(8.0, gap + width), strength, if (held) -1.0 else t, reverse)
-        }
-    }
-
-    /** Keep the opaque void shallow so both lips meet a wall or floor at
-     * the same point. The travelling wave beyond it is entirely luminous. */
-    private fun banks(c: ProceduralCanvas) {
-        val night = ink(0x040212)
-        val dark = ink(0x171543)
-        val hot = ink(blend(0xff9027, CREAM, .43 + .56 * flash))
-        for (side in signs) {
-            for (i in 1..steps) {
-                val x = (2.0 * (i - 1) / steps - 1) * span
-                val y = rim(x, side)
-                val nx = (2.0 * i / steps - 1) * span
-                val ny = rim(nx, side)
-                val lip = p(x, y)
-                val tip = p(nx, ny)
-                val w = side * (.0016 + .002 * flash + .0023 * noise(i)) * (1 - seal)
-                val dusk = ink(blend(0x612646, 0xff7521, .48 + .26 * sin(21 * x + .26 * t)))
-                val inner = p(x, y * .79, FRONT + .02)
-                val next = p(nx, ny * .79, FRONT + .02)
-                c.quad(p(x, .0, FRONT + .045), p(nx, .0, FRONT + .045), next, inner, night, night, dark, dark)
-                c.quad(inner, next, tip, lip, dark, dark, dusk, dusk)
-                c.quad(lip, tip, p(nx, ny + w), p(x, y + w), hot, hot, ink(0xc64714), ink(0xff9621))
             }
         }
     }
@@ -180,23 +131,6 @@ internal class RiftArt(
         }
     }
 
-    private fun stars(c: ProceduralCanvas) {
-        if (gap < .003) return
-        for (i in 1..count(1580, 520, 235)) {
-            val speed = .007 + noise(i + 113) * .029
-            val x = ((noise(i + 301) + speed * t) % 1 - .5) * 2 * span
-            val sy = (noise(i + 611) * 2 - 1) * (.65 + .35 * sin(19 * x + .31 * t))
-            val y = sy * abs(rim(x, 1)) * .91
-            val u = (noise(i * 23) + t * .022) % 1
-            val z = FRONT - .07 - .23 * u
-            val size = (.00132 + .0033 * noise(i + 34).pow(5)) * z * life
-            val a = p(x, y, z)
-            val color = ink(blend(0x635ca3, if (i % 7 == 0) GOLD else ICE, noise(i + 1)))
-            if (i % 6 == 0) c.line(a, p(x + .057 * (1 - u), y * .9, z + .01), size, color, .0, ink(0x544584))
-            else c.point(a.x, a.y, a.z, size, color)
-        }
-    }
-
     private fun knots(c: ProceduralCanvas) {
         // The two white points are the first and current sight rays.
         for (side in signs) {
@@ -220,8 +154,7 @@ internal class RiftArt(
         }
     }
 
-    /** Wires bridge the cut while held. Each breaks at its own material
-     * coordinate. The two ends recoil towards their respective lips. */
+    /** Thin filaments surround the blade while held and dissipate on release. */
     private fun wires(c: ProceduralCanvas) {
         for (i in 1..count(125, 45, 22)) {
             val x = (2 * noise(i * 87) - 1) * span
@@ -385,7 +318,7 @@ internal class RiftArt(
             }
         }
 
-        fun pin(frame: ProceduralFrame, eye: Vec3, tip: Vec3) {
+        fun pin(frame: ProceduralFrame, tip: Vec3) {
             val basis = if (abs(tip.y) > .95) Vec3(1.0, .0, .0) else Vec3(.0, 1.0, .0)
             val right = tip.cross(basis).normalize()
             val up = right.cross(tip)
@@ -408,10 +341,7 @@ internal class RiftArt(
                     c.point(p.x, p.y, p.z, .016 * (1 - r), ink(GOLD, 1 - r))
                 }
             }
-            for (s in signs) {
-                fun q(x: Double, y: Double) = eye.add(offset(x, y * s))
-                GlassOptics.shear(q(-.18, .0), q(.18, .0), q(-.18, .14), q(.18, .14), .065, -1.0, false)
-            }
+
         }
     }
 }

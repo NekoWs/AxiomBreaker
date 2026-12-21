@@ -124,25 +124,6 @@ internal object GlassOptics {
         return Lens(batch, origin, state.cameraRenderState.pos)
     }
 
-    // Leave the PD filaments and the open void untouched. Only bend the two
-    // banks outside them, using the same color/depth copy as Ninefold Glass.
-    fun shear(a: Vec3, b: Vec3, outerA: Vec3, outerB: Vec3, power: Double, age: Double, reverse: Boolean) {
-        val state = extracting ?: return
-        val strength = power * Minecraft.getInstance().options.screenEffectScale().get()
-        if (strength < .005 || RenderSystem.getCompiledPipelineNullable(pipeline) == null) return
-        if (!state.cameraRenderState.cullFrustum.isVisible(AABB(a, b).minmax(AABB(outerA, outerB)))) return
-        val batch = state.getRenderData(key) ?: ArrayList<Facet>(4).also { state.setRenderData(key, it) }
-        val camera = state.cameraRenderState.pos
-        val p = a.subtract(camera)
-        val q = b.subtract(camera)
-        val r = outerB.subtract(camera)
-        val s = outerA.subtract(camera)
-        val color = ((strength.coerceAtMost(1.0) * 255).roundToInt() shl 24) or (11 shl 16)
-        val angle = if (reverse) Math.PI.toFloat() else 0f
-        batch.add(Facet(p, q, r, PrismMotion.Face(0, 2, 5), color, angle, age.toFloat()))
-        batch.add(Facet(p, r, s, PrismMotion.Face(0, 5, 3), color, angle, age.toFloat()))
-    }
-
     // Material 12 carries a world-space point on the blade and its direction.
     // The vertex shader projects both with the same matrices as the PD scene.
     fun impact(anchor: Vec3, along: Vec3, phase: Double, power: Double) {

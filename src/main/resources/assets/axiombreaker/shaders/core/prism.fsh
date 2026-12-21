@@ -77,35 +77,6 @@ void main() {
         vec2 gradient = vec2(dFdx(material.x), dFdy(material.x));
         vec2 n = gradient / max(0.00001, length(gradient));
         float falloff = 1.0 - smoothstep(0.0, 1.0, material.x);
-        if (pane.x > 10.5) {
-            // Two opposing shears. Fade the sample footprint before it can
-            // smear the edge of the framebuffer or a nearer wall.
-            vec2 border = min(uv, 1.0 - uv);
-            float edge = smoothstep(0.0, 0.14, min(border.x, border.y));
-            // Let the lens die away before it can converge to a point at
-            // grazing angles. The closed particle seam continues past it.
-            float extent = 1.0 - smoothstep(0.22, 1.0, abs(material.y));
-            float amount = pane.y * (1.0 - smoothstep(0.22, 1.0, material.x)) * edge * extent;
-            vec2 tangent = vec2(-n.y, n.x) * axis.x;
-            // The first pulse separates the banks as rigid silhouettes. A
-            // narrow compression front follows it out across both surfaces.
-            float flash = step(0.0, pane.z) * (1.0 - smoothstep(0.3, 3.2, pane.z));
-            float travel = material.x - 0.082 * pane.z;
-            float wave = step(0.0, pane.z) * exp(-195.0 * travel * travel);
-            vec2 delta = ((0.013 + 0.023 * wave) * n + 0.088 * tangent) * (amount * size.y) / size;
-            vec3 sampleColor = through(uv, delta);
-            float fringe = 1.0 - smoothstep(0.0, 0.28, material.x);
-            vec3 spectrum = vec3(through(uv, delta * 1.046).r, sampleColor.g, through(uv, delta * .954).b);
-            vec3 color = mix(sampleColor, spectrum, fringe);
-            if (flash > .01) {
-                vec3 streak = (through(uv, delta * .58) + through(uv, delta * .79)) * .5;
-                color = mix(color, streak, 0.53 * flash * falloff);
-            }
-            color += vec3(1.0, .47, .15) * pow(fringe, 9.0) * (.038 + .072 * flash);
-            color *= 1.0 - wave * amount * 0.16;
-            fragColor = vec4(color, edge * extent * min(1.0, 8.0 * amount));
-            return;
-        }
         vec2 shift = (n + vec2(-n.y, n.x) * 0.56) * (0.024 * size.y * pane.y * falloff) / size;
         if (pane.x > 9.5) {
             vec3 wave = vec3(through(uv, shift * 1.20).r, through(uv, shift).g, through(uv, shift * 0.74).b);

@@ -3,7 +3,6 @@ package work.nekow.axiombreaker.rift
 import net.minecraft.world.phys.AABB
 import net.minecraft.world.phys.Vec3
 import kotlin.math.abs
-import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.sqrt
 
@@ -11,27 +10,9 @@ import kotlin.math.sqrt
  * the fan's angular limit a reversed stroke sweeps the same blocks in reverse. */
 internal class RiftPlane private constructor(
     val eye: Vec3, val forward: Vec3, val along: Vec3, val slope: Double, val reach: Double,
-    startPitch: Double, endPitch: Double,
 ) {
     val normal = along.cross(forward)
     val tension = (slope / .19).coerceAtMost(1.0)
-    // Pick the upper bank (a consistent world side for vertical cuts).
-    // Both the lens and the terrain must agree which side leads.
-    val reverseBank = when {
-        abs(normal.y) > .12 -> normal.y < .0
-        abs(normal.x) > abs(normal.z) -> normal.x < .0
-        else -> normal.z < .0
-    }
-    val reverseLift = along.y < -.68
-    // A diagonal edge crossing the horizon is still a slash at a wall.
-    // Use the actual endpoint pitches: normalising a wide arc's midpoint
-    // can amplify a tiny downward tilt into a steep dive.
-    // Measure verticality relative to the view. Looking straight down
-    // also makes the world-space cutting plane nearly vertical.
-    val upright = abs(normal.y) < .12 * forward.horizontalDistance()
-    val pitch = (startPitch + endPitch) * .5
-    val sweepsGround = !upright && pitch >= 6.0 && minOf(startPitch, endPitch) >= -1.5
-    val dipsDown = maxOf(startPitch, endPitch) >= 6.0
 
     fun offset(x: Double, y: Double, z: Double): Vec3 =
         along.scale(x).add(normal.scale(y)).add(forward.scale(z))
@@ -65,16 +46,14 @@ internal class RiftPlane private constructor(
             val b = end.normalize()
             val dot = a.dot(b)
             if (dot !in -.99999..threshold || a.lengthSqr() < .99 || b.lengthSqr() < .99) return null
-            val from = Math.toDegrees(asin(-a.y.coerceIn(-1.0, 1.0)))
-            val to = Math.toDegrees(asin(-b.y.coerceIn(-1.0, 1.0)))
             val halfSlope = sqrt((1 - dot) / (1 + dot))
             if (halfSlope <= SPREAD) {
-                return RiftPlane(eye, a.add(b).normalize(), b.subtract(a).normalize(), halfSlope, reach, from, to)
+                return RiftPlane(eye, a.add(b).normalize(), b.subtract(a).normalize(), halfSlope, reach)
             }
             // Beyond the field of view keep the final ray under the crosshair.
             val back = a.subtract(b.scale(dot)).normalize()
             val forward = b.add(back.scale(SPREAD)).normalize()
-            return RiftPlane(eye, forward, b.scale(SPREAD).subtract(back).normalize(), SPREAD, reach, from, to)
+            return RiftPlane(eye, forward, b.scale(SPREAD).subtract(back).normalize(), SPREAD, reach)
         }
     }
 }

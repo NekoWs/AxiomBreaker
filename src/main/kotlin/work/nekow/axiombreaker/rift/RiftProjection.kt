@@ -14,11 +14,9 @@ import net.minecraft.client.renderer.chunk.SectionRenderDispatcher.RenderSection
 import net.minecraft.core.BlockPos
 import net.minecraft.core.Direction
 import net.minecraft.core.SectionPos
-import net.minecraft.tags.BlockTags
 import net.minecraft.util.Util
 import net.minecraft.world.level.LightLayer
 import net.minecraft.world.level.block.Blocks
-import net.minecraft.world.level.block.SnowyBlock
 import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.chunk.LevelChunk
 import net.minecraft.world.level.chunk.PalettedContainer
@@ -34,21 +32,21 @@ import net.neoforged.neoforge.client.event.RenderFrameEvent
 
 /** One render-only image of the whole cut. ClientLevel, block picking and
  * collision always follow the server. Only vanilla's private mesh inputs
- * see this image while the server is validating the individual rows. */
+ * see this image while the server is validating the individual blocks. */
 @EventBusSubscriber(modid = "axiombreaker", value = [Dist.CLIENT])
 internal object RiftProjection {
     private const val OPEN: Byte = 1
-    private const val FILLED: Byte = 2
-    private class Cell(val pos: BlockPos, val before: BlockState, val after: BlockState)
+    private val air = Blocks.AIR.defaultBlockState()
+    private class Cell(val pos: BlockPos, val before: BlockState)
     private class Patch(val chunk: LevelChunk) {
         val cells = ArrayList<Cell>()
         val changes = ByteArray(4096)
         fun add(cell: Cell) {
             cells.add(cell)
-            changes[SectionPos.sectionRelativePos(cell.pos).toInt()] = if (cell.after.isAir) OPEN else FILLED
+            changes[SectionPos.sectionRelativePos(cell.pos).toInt()] = OPEN
         }
     }
-    private class Cut(val id: Long, val level: ClientLevel, val until: Long = level.gameTime + 120L) {
+    private class Cut(val id: Long, val level: ClientLevel, val until: Long = level.gameTime + RiftTerrain.LIFETIME + 40L) {
         val sections = Long2ObjectOpenHashMap<Patch>()
         val touched = LongOpenHashSet()
         val exposed = Long2IntOpenHashMap().apply { defaultReturnValue(Int.MAX_VALUE) }
@@ -63,7 +61,7 @@ internal object RiftProjection {
             val cursor = BlockPos.MutableBlockPos()
             for (patch in sections.values) for (cell in patch.cells) {
                 val p = cell.pos
-                if (!cell.after.isAir || patch.chunk.getHeight(Heightmap.Types.MOTION_BLOCKING, p.x, p.z) != p.y) continue
+                if (patch.chunk.getHeight(Heightmap.Types.MOTION_BLOCKING, p.x, p.z) != p.y) continue
                 var y = p.y - 1
                 while (y >= level.minY) {
                     cursor.set(p.x, y, p.z)
@@ -71,12 +69,6 @@ internal object RiftProjection {
                     y--
                 }
                 exposed.put(column(p), y)
-            }
-            if (exposed.isEmpty()) return
-            for (patch in sections.values) for (cell in patch.cells) {
-                if (cell.after.isAir) continue
-                val key = column(cell.pos)
-                if (cell.pos.y > exposed.get(key)) exposed.put(key, cell.pos.y)
             }
         }
     }
@@ -122,7 +114,6 @@ internal object RiftProjection {
                 for (d in 1 until 15 - light) {
                     probe.move(dir)
                     when (cut.change(probe)) {
-                        FILLED -> break
                         OPEN -> if (probe.y > cut.exposed.get(column(probe))) {
                             light = 15 - d
                             break
@@ -139,40 +130,25 @@ internal object RiftProjection {
         return vanilla
     }
 
-    fun show(level: ClientLevel, plane: SlipPlane, plan: RiftPreview) {
+    fun show(level: ClientLevel, plan: RiftPreview) {
         if (world !== level) reset()
         world = level
         val cut = Cut(plan.id, level)
-        val air = Blocks.AIR.defaultBlockState()
-        // All reads use the same unmodified world. In particular, copying
-        // A to B cannot change which material is then copied from B to C.
-        fun stage(positions: LongArray, sourceOffset: BlockPos?) {
-            var previous = Long.MIN_VALUE
-            var patch: Patch? = null
-            for (packed in positions) {
-                val pos = BlockPos.of(packed)
-                val node = SectionPos.asLong(pos)
-                if (node != previous) {
-                    previous = node
-                    patch = if (level.isLoaded(pos)) cut.sections.getOrPut(node) { Patch(level.getChunkAt(pos)) } else null
-                }
-                val section = patch ?: continue
-                val before = section.chunk.getBlockState(pos)
-                if (sourceOffset != null && before.hasBlockEntity()) continue
-                val source = sourceOffset?.let { pos.offset(it) }
-                var after = if (source == null) air else level.getBlockState(source)
-                if (source != null && after.block is SnowyBlock && after.getValue(SnowyBlock.SNOWY) &&
-                    level.getBlockState(source.above()).`is`(BlockTags.SNOW) &&
-                    positions.binarySearch(pos.above().asLong()) < 0)
-                    after = after.setValue(SnowyBlock.SNOWY, false)
-                if (after === before || after.hasBlockEntity() || sourceOffset != null && after.isAir) continue
-                section.add(Cell(pos, before, after))
-                SectionPos.aroundAndAtBlockPos(pos) { cut.touched.add(it) }
+        var previous = Long.MIN_VALUE
+        var patch: Patch? = null
+        for (packed in plan.air) {
+            val pos = BlockPos.of(packed)
+            val node = SectionPos.asLong(pos)
+            if (node != previous) {
+                previous = node
+                patch = if (level.isLoaded(pos)) cut.sections.getOrPut(node) { Patch(level.getChunkAt(pos)) } else null
             }
+            val section = patch ?: continue
+            val before = section.chunk.getBlockState(pos)
+            if (before.isAir) continue
+            section.add(Cell(pos, before))
+            SectionPos.aroundAndAtBlockPos(pos) { cut.touched.add(it) }
         }
-        stage(plan.forward, plane.opposite)
-        stage(plan.backward, plane.step)
-        stage(plan.air, null)
         cut.sections.values.removeIf { it.cells.isEmpty() }
         if (!cut.sections.isEmpty()) {
             cut.sunlight()
@@ -181,8 +157,7 @@ internal object RiftProjection {
         }
     }
 
-    /** SectionCopy creates a detached palette on the extraction thread.
-     * A previously air-only section has no palette until its first arrival. */
+    /** SectionCopy creates a detached palette on the extraction thread. */
     fun paint(chunk: LevelChunk, index: Int, original: PalettedContainer<BlockState>?): PalettedContainer<BlockState>? {
         val active = cuts
         if (active.isEmpty() || index !in chunk.sections.indices) return original
@@ -197,7 +172,7 @@ internal object RiftProjection {
                 val y = cell.pos.y and 15
                 val z = cell.pos.z and 15
                 if (chunk.getSection(index).getBlockState(x, y, z) === cell.before)
-                    copy.getAndSetUnchecked(x, y, z, cell.after)
+                    copy.getAndSetUnchecked(x, y, z, air)
             }
             palette = copy
         }
@@ -248,7 +223,7 @@ internal object RiftProjection {
         }
         for (patch in cut.sections.values) {
             for (cell in patch.cells) {
-                if (cut.level.getBlockState(cell.pos) !== cell.after)
+                if (!cut.level.getBlockState(cell.pos).isAir)
                     SectionPos.aroundAndAtBlockPos(cell.pos) { dirty.add(it) }
             }
         }
@@ -340,8 +315,8 @@ internal object RiftProjection {
         val visible = Minecraft.getInstance().levelRenderer.visibleSections()
         val present = LongOpenHashSet(visible.size)
         for (section in visible) present.add(section.sectionNode)
-        // Vanilla's occlusion graph doesn't yet know about empty sections
-        // receiving a tower or a summit. Include them just for this draw.
+        // Newly opened sections can change occlusion before the server's
+        // updates arrive. Include projected sections for this draw.
         for (cut in cuts) {
             for (entry in cut.sections.long2ObjectEntrySet()) {
                 val key = entry.longKey

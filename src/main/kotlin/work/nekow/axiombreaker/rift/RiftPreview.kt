@@ -10,69 +10,27 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload
 import net.minecraft.resources.Identifier
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.world.level.ChunkPos
-import work.nekow.axiombreaker.rift.RiftTerrain.Part
 
-/** Render instructions, never authoritative blocks. The receiver already
- * knows the source materials. Transmit only coordinates and use the common
- * cut plane to recover the source of each arrival, including overlaps. */
-internal class RiftPreview(val id: Long, val forward: LongArray, val backward: LongArray, val air: LongArray) {
+/** Only air is projected. A viewer never receives coordinates from
+ * chunks the server has not already sent to them. */
+internal class RiftPreview(val id: Long, val air: LongArray) {
     fun write(buf: FriendlyByteBuf) {
         buf.writeVarLong(id)
-        writePositions(buf, forward)
-        writePositions(buf, backward)
         writePositions(buf, air)
     }
 
     companion object {
         fun forViewer(job: RiftTerrain.Slice, viewer: ServerPlayer): RiftPreview? {
-            // The entire plan is inside the caster's release snapshot. For
-            // bystanders admit a row only if they have both ends and every
-            // intermediate chunk. Never transmit hidden block state IDs.
             val chunks = Long2BooleanOpenHashMap()
-            fun visible(pos: BlockPos): Boolean {
-                val key = ChunkPos.pack(pos)
-                if (!chunks.containsKey(key)) chunks.put(key, RiftSight.tracked(viewer, pos))
-                return chunks.get(key)
-            }
-            val forward = LongArrayList()
-            val backward = LongArrayList()
             val air = LongArrayList()
-            for (row in job.rows) {
-                val head = row.first().pos
-                val step = job.plane.stepAt(head)
-                if (!visibleRow(row, step, ::visible)) continue
-                val moves = if (step == job.plane.step) forward else backward
-                rowChanges(row, step, { moves.add(it) }, { air.add(it) })
-            }
-            for (column in job.faults) {
-                if (visible(column.first().pos)) for (part in column) part.each { air.add(it.pos.asLong()) }
+            for (part in job.blocks) {
+                val key = ChunkPos.pack(part.pos)
+                if (!chunks.containsKey(key)) chunks.put(key, RiftSight.tracked(viewer, part.pos))
+                if (chunks.get(key)) air.add(part.pos.asLong())
             }
             if (air.isEmpty()) return null
             job.previewChunks[viewer] = chunks
-            fun ordered(list: LongArrayList) = list.toLongArray().apply { sort() }
-            return RiftPreview(job.id, ordered(forward), ordered(backward), ordered(air))
-        }
-
-        /** Both ends and every source must have been visible when the
-         * preview was sent. Checking the cached chunk decisions is enough
-         * to reconstruct the original row admission without storing the
-         * entire projection once per viewer. */
-        inline fun visibleRow(row: List<Part>, step: BlockPos, visible: (BlockPos) -> Boolean) =
-            visible(row.first().pos.offset(step)) && row.all { visible(it.pos) }
-
-        /** Match the changed cells in RiftMove.commit, including overlaps
-         * of unlike materials. Equal intermediate cells need no preview. */
-        inline fun rowChanges(row: List<Part>, step: BlockPos, move: (Long) -> Unit, clear: (Long) -> Unit) {
-            var target = row.first().pos.offset(step)
-            for ((i, part) in row.withIndex()) {
-                if (i == 0 || row[i - 1].state !== RiftMove.arrival(part)) move(target.asLong())
-                for (layer in part.cover) {
-                    if (part.carry) move(layer.pos.offset(step).asLong())
-                    clear(layer.pos.asLong())
-                }
-                target = part.pos
-            }
-            clear(target.asLong())
+            return RiftPreview(job.id, air.toLongArray().apply { sort() })
         }
 
         // BlockPos packs y in the low bits. A vertical run costs one byte
@@ -100,10 +58,7 @@ internal class RiftPreview(val id: Long, val forward: LongArray, val backward: L
 
         fun read(buf: FriendlyByteBuf): RiftPreview {
             val id = buf.readVarLong()
-            val forward = readPositions(buf, RiftPlan.MAX_BLOCKS)
-            val backward = readPositions(buf, RiftPlan.MAX_BLOCKS - forward.size)
-            val air = readPositions(buf, RiftPlan.MAX_BLOCKS + RiftPlan.MAX_EXCAVATION)
-            return RiftPreview(id, forward, backward, air)
+            return RiftPreview(id, readPositions(buf, RiftPlan.MAX_BLOCKS))
         }
     }
 }
@@ -122,7 +77,7 @@ internal data class RiftFinish(val id: Long) : CustomPacketPayload {
 internal class RiftReject(val id: Long, val positions: LongArray) : CustomPacketPayload {
     override fun type() = TYPE
     companion object {
-        const val LIMIT = 2 * RiftTerrain.PER_TICK + RiftPlan.MAX_EXCAVATION
+        const val LIMIT = RiftTerrain.PER_TICK
         val TYPE = CustomPacketPayload.Type<RiftReject>(Identifier.fromNamespaceAndPath("axiombreaker", "rift_reject"))
         val codec = object : StreamCodec<FriendlyByteBuf, RiftReject> {
             override fun encode(buf: FriendlyByteBuf, packet: RiftReject) {
