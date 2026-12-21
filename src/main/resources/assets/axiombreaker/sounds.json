@@ -1,4 +1,34 @@
 {
+  "grasp_lock": {
+    "subtitle": "subtitles.axiombreaker.grasp_lock",
+    "sounds": [{ "name": "axiombreaker:grasp_lock", "attenuation_distance": 128, "preload": true }]
+  },
+  "grasp_lift": {
+    "subtitle": "subtitles.axiombreaker.grasp_lift",
+    "sounds": [{ "name": "axiombreaker:grasp_lift", "attenuation_distance": 128, "preload": true }]
+  },
+  "grasp_land": {
+    "subtitle": "subtitles.axiombreaker.grasp_land",
+    "sounds": [{ "name": "axiombreaker:grasp_land", "attenuation_distance": 128, "preload": true }]
+  },
+  "grasp_charge": {
+    "subtitle": "subtitles.axiombreaker.grasp_charge",
+    "sounds": [{ "name": "axiombreaker:grasp_charge", "attenuation_distance": 128, "preload": true }]
+  },
+  "grasp_fire": {
+    "subtitle": "subtitles.axiombreaker.grasp_fire",
+    "sounds": [{ "name": "axiombreaker:grasp_fire", "attenuation_distance": 128, "preload": true }]
+  },
+  "grasp_blast": {
+    "subtitle": "subtitles.axiombreaker.grasp_blast",
+    "sounds": [{ "name": "axiombreaker:grasp_blast", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/grasp_blast_left": {
+    "sounds": [{ "name": "axiombreaker:vault/grasp_blast_left", "attenuation_distance": 128, "preload": true }]
+  },
+  "vault/grasp_blast_right": {
+    "sounds": [{ "name": "axiombreaker:vault/grasp_blast_right", "attenuation_distance": 128, "preload": true }]
+  },
   "starfire_uplift": {
     "subtitle": "subtitles.axiombreaker.starfire_uplift",
     "sounds": [{ "name": "axiombreaker:starfire_uplift", "attenuation_distance": 128, "preload": true }]

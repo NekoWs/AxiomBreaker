@@ -65,9 +65,15 @@ vec3 impact(vec2 uv, vec2 size) {
     return mix(scene, ink, front);
 }
 
+#include <axiombreaker:grasp.glsl>
+
 void main() {
     vec2 size = vec2(textureSize(SceneColor, 0));
     vec2 uv = gl_FragCoord.xy / size;
+    if (pane.x >= 13.0) {
+        fragColor = grasp(uv, size);
+        return;
+    }
     if (pane.x == 12.0) {
         fragColor = vec4(impact(uv, size), pane.y);
         return;

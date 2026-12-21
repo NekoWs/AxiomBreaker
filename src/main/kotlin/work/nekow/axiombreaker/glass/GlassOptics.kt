@@ -72,7 +72,11 @@ internal object GlassOptics {
     internal class Facet(val a: Vec3, val b: Vec3, val c: Vec3, val nodes: PrismMotion.Face,
                          val color: Int, val angle: Float, val crack: Float) {
         // A full-screen impact is composited last, over all ordinary lenses.
-        val depth = if (color ushr 16 and 255 == 12) -1.0 else a.lengthSqr() + b.lengthSqr() + c.lengthSqr()
+        val depth = when (color ushr 16 and 255) {
+            12, 17 -> -1.0
+            19, 20 -> Double.MAX_VALUE
+            else -> a.lengthSqr() + b.lengthSqr() + c.lengthSqr()
+        }
     }
 
     class Lens(private val batch: MutableList<Facet>, origin: Manifestation, camera: Vec3) {
@@ -134,6 +138,29 @@ internal object GlassOptics {
         val color = ((power * 255).roundToInt() shl 24) or (12 shl 16) or ((phase * 255).roundToInt() shl 8)
         batch.add(Facet(p, p, p, PrismMotion.Face(0, 1, 2), color,
             atan2(along.z, along.x).toFloat(), asin(along.y.coerceIn(-1.0, 1.0)).toFloat()))
+    }
+
+    /** All Grasp surfaces share the single depth/color copy with Glass and
+     * Rift. Scene lighting is drawn first, then geometry, then impact ink. */
+    fun grasp(mode: Int, center: Vec3, right: Vec3, up: Vec3, time: Double, detail: Double, power: Double) {
+        val state = extracting ?: return
+        if (power < .004 || RenderSystem.getCompiledPipelineNullable(pipeline) == null) return
+        val batch = state.getRenderData(key) ?: ArrayList<Facet>(24).also { state.setRenderData(key, it) }
+        val p = center.subtract(state.cameraRenderState.pos)
+        val color = ((power.coerceAtMost(1.0) * 255).roundToInt() shl 24) or (mode shl 16)
+        fun face(a: Vec3, b: Vec3, c: Vec3, uv: PrismMotion.Face) {
+            batch.add(Facet(a, b, c, uv, color, time.toFloat(), detail.toFloat()))
+        }
+        if (mode == 17 || mode == 19 || mode == 20) {
+            face(p, p, p, PrismMotion.Face(0, 1, 2))
+            return
+        }
+        val a = p.subtract(right).subtract(up)
+        val b = p.add(right).subtract(up)
+        val c = p.add(right).add(up)
+        val d = p.subtract(right).add(up)
+        face(a, b, c, PrismMotion.Face(0, 3, 5))
+        face(a, c, d, PrismMotion.Face(0, 5, 2))
     }
 
     @JvmStatic @SubscribeEvent

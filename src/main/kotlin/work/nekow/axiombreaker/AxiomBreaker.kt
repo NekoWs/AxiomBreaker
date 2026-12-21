@@ -24,14 +24,20 @@ import net.neoforged.fml.common.Mod
 import net.neoforged.neoforge.common.NeoForge
 import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent
 import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent
+import net.neoforged.neoforge.event.level.LevelEvent
 import net.neoforged.neoforge.event.entity.living.MobSplitEvent
 import net.neoforged.neoforge.event.entity.player.PlayerEvent
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent
 import net.neoforged.neoforge.event.server.ServerStoppedEvent
 import net.neoforged.neoforge.event.tick.PlayerTickEvent
+import net.neoforged.neoforge.event.tick.LevelTickEvent
+import net.minecraft.server.level.ServerLevel
 import net.neoforged.neoforge.registries.DeferredRegister
 import work.nekow.axiombreaker.rift.RiftStaff
 import work.nekow.axiombreaker.rift.RiftTerrain
+import work.nekow.axiombreaker.grasp.GraspData
+import work.nekow.axiombreaker.grasp.GraspStaff
+import work.nekow.axiombreaker.grasp.GraspTerrain
 import java.util.Optional
 
 internal object Voices {
@@ -62,6 +68,12 @@ internal object Voices {
     val cleave = cue("rift_cleave")
     val slide = cue("rift_slide")
     val aftershock = cue("rift_echo")
+    val graspLock = cue("grasp_lock")
+    val graspLift = cue("grasp_lift")
+    val graspLand = cue("grasp_land")
+    val graspCharge = cue("grasp_charge")
+    val graspFire = cue("grasp_fire")
+    val graspBlast = cue("grasp_blast")
 }
 
 @Mod("axiombreaker")
@@ -92,9 +104,23 @@ class AxiomBreaker(bus: IEventBus) {
         }
     })
 
+    private val grasp = items.registerItem("grasp", { properties ->
+        GraspStaff(properties.stacksTo(1).rarity(Rarity.EPIC)
+            .component(DataComponents.LORE, ItemLore(listOf(
+                Component.translatable("item.axiombreaker.grasp.lift", Component.keybind("key.use")).withStyle(ChatFormatting.AQUA),
+                Component.translatable("item.axiombreaker.grasp.charge", Component.keybind("key.use")).withStyle(ChatFormatting.GOLD),
+                Component.translatable("item.axiombreaker.grasp.forget").withStyle(ChatFormatting.GRAY),
+            )))
+            .component(DataComponents.USE_EFFECTS, UseEffects(true, true, 1f))
+            .component(DataComponents.USE_COOLDOWN, UseCooldown(.6f, group))) { player ->
+            active[player]?.any { it.blocksCast } == true
+        }
+    })
+
     init {
         Stasis.register(bus)
         RiftTerrain.register(bus)
+        GraspTerrain.register(bus)
         Voices.registry.register(bus)
         items.register(bus)
         bus.addListener(Manifestation::register)
@@ -102,6 +128,12 @@ class AxiomBreaker(bus: IEventBus) {
         NeoForge.EVENT_BUS.apply {
             addListener(::tick)
             addListener(::interact)
+            addListener(LevelEvent.Load::class.java) { event ->
+                (event.level as? ServerLevel)?.let(GraspData::attach)
+            }
+            addListener(LevelTickEvent.Post::class.java) { event ->
+                (event.level as? ServerLevel)?.let(GraspStaff::refresh)
+            }
             addListener(MobSplitEvent::class.java) { event -> active.values.forEach { casts -> casts.forEach { it.split(event) } } }
             addListener(EntityLeaveLevelEvent::class.java) { event ->
                 val parent = event.entity
@@ -114,6 +146,7 @@ class AxiomBreaker(bus: IEventBus) {
             addListener(PlayerEvent.Clone::class.java) { cancel(it.original) }
             addListener(ServerStoppedEvent::class.java) {
                 RiftStaff.clear()
+                GraspStaff.clear()
                 active.values.forEach { it.forEach(Verdict::cancel) }
                 active.clear()
             }
@@ -129,6 +162,7 @@ class AxiomBreaker(bus: IEventBus) {
         event.accept(abyss.get())
         event.accept(starfire.get())
         event.accept(rift.get())
+        event.accept(grasp.get())
     }
 
     private fun interact(event: PlayerInteractEvent.EntityInteract) {
@@ -136,7 +170,8 @@ class AxiomBreaker(bus: IEventBus) {
             event.isCanceled = true
             return
         }
-        if ((event.itemStack.item is Witness || event.itemStack.item is RiftStaff) && Targeting.owner(event.target) != null) {
+        if ((event.itemStack.item is Witness || event.itemStack.item is RiftStaff ||
+                event.itemStack.item is GraspStaff) && Targeting.owner(event.target) != null) {
             event.cancellationResult = event.itemStack.use(event.level, event.entity, event.hand)
             event.isCanceled = true
         }
@@ -145,6 +180,7 @@ class AxiomBreaker(bus: IEventBus) {
     private fun cancel(player: Player) {
         if (player is ServerPlayer) {
             RiftStaff.cancel(player)
+            GraspStaff.cancel(player)
             RiftTerrain.cancel(player)
             active.remove(player)?.forEach(Verdict::cancel)
         }
@@ -153,6 +189,7 @@ class AxiomBreaker(bus: IEventBus) {
     private fun tick(event: PlayerTickEvent.Post) {
         val player = event.entity as? ServerPlayer ?: return
         RiftStaff.tick(player)
+        GraspStaff.tick(player)
         val casts = active[player] ?: return
         casts.removeIf { cast ->
             val done = !player.isAlive || player.isSpectator || !cast.advance()

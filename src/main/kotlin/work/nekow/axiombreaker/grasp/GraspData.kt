@@ -1,0 +1,132 @@
+package work.nekow.axiombreaker.grasp
+
+import com.mojang.serialization.Codec
+import com.mojang.serialization.codecs.RecordCodecBuilder
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap
+import net.minecraft.core.BlockPos
+import net.minecraft.core.UUIDUtil
+import net.minecraft.resources.Identifier
+import net.minecraft.server.level.ServerLevel
+import net.minecraft.world.level.block.FallingBlock
+import net.minecraft.world.level.block.state.BlockState
+import net.minecraft.world.level.saveddata.SavedData
+import net.minecraft.world.level.saveddata.SavedDataType
+import java.util.UUID
+import java.util.WeakHashMap
+import java.util.function.Supplier
+
+/** Only a reference to the real, already placed terrain survives a save. A
+ * mark can never restore a block, even after a crash or an external edit. */
+internal class GraspMark(
+    val anchor: BlockPos, val lift: Int, val total: Int, val cells: MutableMap<BlockPos, BlockState>
+) {
+    fun prune(level: ServerLevel, removed: (BlockPos) -> Unit = {}): Boolean = cells.entries.removeIf { (pos, state) ->
+        val chunk = level.chunkSource.getChunkNow(pos.x shr 4, pos.z shr 4)
+        val gone = chunk != null && !Grasp.sameMatter(chunk.getBlockState(pos), state)
+        if (gone) removed(pos)
+        gone
+    }
+
+    companion object {
+        private data class Cell(val pos: BlockPos, val state: BlockState)
+        private val cell = RecordCodecBuilder.create<Cell> { b ->
+            b.group(BlockPos.CODEC.fieldOf("pos").forGetter(Cell::pos),
+                BlockState.CODEC.fieldOf("state").forGetter(Cell::state)).apply(b, ::Cell)
+        }
+        val codec: Codec<GraspMark> = RecordCodecBuilder.create { b ->
+            b.group(BlockPos.CODEC.fieldOf("anchor").forGetter(GraspMark::anchor),
+                Codec.intRange(1, Grasp.RISE).fieldOf("lift").forGetter(GraspMark::lift),
+                Codec.intRange(1, Grasp.CAPACITY).fieldOf("total").forGetter(GraspMark::total),
+                cell.listOf(1, Grasp.CAPACITY).fieldOf("blocks").forGetter { mark ->
+                    mark.cells.map { Cell(it.key, it.value) }
+                }).apply(b) { anchor, lift, total, blocks ->
+                    val cells = LinkedHashMap<BlockPos, BlockState>()
+                    for (block in blocks) if (Grasp.inside(anchor, block.pos) && !block.state.isAir &&
+                        !block.state.hasBlockEntity()) cells[block.pos] = block.state
+                    GraspMark(anchor, lift, total, cells)
+                }
+        }
+    }
+}
+
+internal class GraspData(private val marks: MutableMap<UUID, GraspMark> = linkedMapOf()) : SavedData() {
+    private val index = Long2ObjectOpenHashMap<UUID>()
+    private val changed = mutableSetOf<UUID>()
+
+    init {
+        for ((owner, mark) in marks) for (pos in mark.cells.keys) index.put(pos.asLong(), owner)
+    }
+
+    operator fun get(owner: UUID) = marks[owner]
+    val owners get() = marks.keys
+
+    operator fun set(owner: UUID, mark: GraspMark?) {
+        marks[owner]?.cells?.keys?.forEach { index.remove(it.asLong()) }
+        if (mark == null || mark.cells.isEmpty()) marks.remove(owner) else marks[owner] = mark
+        mark?.cells?.keys?.forEach { index.put(it.asLong(), owner) }
+        changed.remove(owner)
+        setDirty()
+    }
+
+    fun marked(pos: BlockPos): Boolean {
+        val owner = index.get(pos.asLong()) ?: return false
+        return marks[owner]?.cells?.containsKey(pos) == true
+    }
+
+    fun takeChanges(): Set<UUID> = changed.toSet().also { changed.clear() }
+
+    fun prune(level: ServerLevel, owner: UUID): Boolean {
+        val mark = marks[owner] ?: return false
+        if (!mark.prune(level) { index.remove(it.asLong()) }) return false
+        if (mark.cells.isEmpty()) marks.remove(owner)
+        setDirty()
+        return true
+    }
+
+    fun dismiss(level: ServerLevel, owner: UUID) {
+        val mark = marks[owner] ?: return
+        this[owner] = null
+        for ((pos, state) in mark.cells) {
+            if (state.block is FallingBlock && level.isLoaded(pos) && level.getBlockState(pos).block === state.block)
+                level.scheduleTick(pos, state.block, 2)
+        }
+    }
+
+    private fun changed(pos: BlockPos, old: BlockState, state: BlockState) {
+        val owner = index.get(pos.asLong()) ?: return
+        val mark = marks[owner] ?: return
+        val saved = mark.cells[pos] ?: return
+        // Updating a leaf's distance or a stair's shape is not a new block.
+        // Breaking and placing even an identical block severs the binding.
+        if (Grasp.sameMatter(old, saved) && Grasp.sameMatter(state, old)) {
+            mark.cells[pos] = state
+        } else {
+            mark.cells.remove(pos)
+            index.remove(pos.asLong())
+            if (mark.cells.isEmpty()) marks.remove(owner)
+            changed.add(owner)
+        }
+        setDirty()
+    }
+
+    companion object {
+        private val codec = Codec.unboundedMap(UUIDUtil.STRING_CODEC, GraspMark.codec)
+            .xmap({ GraspData(it.toMutableMap()) }, { it.marks })
+        private val type = SavedDataType(Identifier.fromNamespaceAndPath("axiombreaker", "grasp"),
+            Supplier { GraspData() }, codec)
+        // The hot block-change hook must never ask storage to load a file.
+        private val attached = WeakHashMap<ServerLevel, GraspData>()
+        // Reattach before the very first falling-block tick after a restart.
+        // Merely visiting a dimension must not create a new saved data file.
+        fun attach(level: ServerLevel) {
+            level.dataStorage.get(type)?.let { attached[level] = it }
+        }
+        fun existing(level: ServerLevel) = attached[level]
+        fun get(level: ServerLevel): GraspData = attached.getOrPut(level) { level.dataStorage.computeIfAbsent(type) }
+        fun onChange(level: ServerLevel, pos: BlockPos, old: BlockState, state: BlockState) {
+            if (old !== state && !level.restoringBlockSnapshots) attached[level]?.changed(pos, old, state)
+        }
+        fun bound(level: ServerLevel, pos: BlockPos) = attached[level]?.marked(pos) == true
+        fun clear() = attached.clear()
+    }
+}

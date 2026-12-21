@@ -8,6 +8,7 @@ import net.minecraft.resources.Identifier
 import net.minecraft.world.phys.Vec3
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent
 import work.nekow.axiombreaker.rift.RiftSignal
+import work.nekow.axiombreaker.grasp.GraspSignal
 
 /** The ground target stays fixed. Both sides share the same aerial stage, even
  * when the viewer cannot see all the terrain around the target. */
@@ -82,8 +83,9 @@ internal data class Manifestation(
         }
 
         fun register(event: RegisterPayloadHandlersEvent) {
-            val registry = event.registrar("17")
+            val registry = event.registrar("18")
             RiftSignal.register(registry)
+            GraspSignal.register(registry)
             registry.playToClient(GazeDeaths.TYPE, GazeDeaths.codec) { packet, context ->
                 context.enqueueWork { Apparition.confirm(packet) }
             }

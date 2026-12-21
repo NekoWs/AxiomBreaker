@@ -2,15 +2,16 @@
 
 ## 当前游戏音效
 
-五门法术使用本地 Stable Audio 3 Medium 生成的 [79 条分轨](stable-audio/)。安装 Python、NumPy、SciPy，并将带 libvorbis 的 FFmpeg 加入 PATH。在仓库根目录运行以下命令即可离线重混。
+六门法术使用本地 Stable Audio 3 Medium 生成的 [92 条分轨](stable-audio/)。安装 Python、NumPy、SciPy，并将带 libvorbis 的 FFmpeg 加入 PATH。在仓库根目录运行以下命令即可离线重混。
 
 ```sh
 python tools/audio/mix_starfire_abyss.py
 python tools/audio/mix_tianlu.py
 python tools/audio/mix_rift.py
+python tools/audio/synthesize_grasp.py
 ```
 
-脚本将 24 段直达声写入 `src/main/resources/assets/axiombreaker/sounds/`，36 段左右声部写入其下的 `vault/`，均为 48 kHz 单声道 Ogg Vorbis。模组运行时无需模型或混音工具。下表列出四门固定时序法术的试听文件。错界的六段声音随玩家动作触发。
+脚本将 30 段直达声写入 `src/main/resources/assets/axiombreaker/sounds/`，38 段左右声部写入其下的 `vault/`，均为 48 kHz 单声道 Ogg Vorbis。模组运行时无需模型或混音工具。下表列出四门固定时序法术的试听文件。错界与掌界的声音随玩家动作触发。
 
 | 法术 | 立体声试听 | 时长 | 主声触发刻 |
 | --- | --- | ---: | --- |
@@ -62,6 +63,27 @@ python tools/audio/mix_rift.py
 | rift_echo | 1.45 秒 | 开启地形破坏时与刀锋同步响起的远雷、岩石崩裂和回吸声 | 0.58 |
 
 切断声叠加下滑低频。开关关闭时只保留落笔、拉伸、绷断和斩击。开启后，回响和斩击同时起音，声源位于前方约 22 格。脚本校验 Vorbis 解码后的真峰值和循环边界，再以 0.3 秒间隔叠加六次施法，检查混音余量。`--slide-only` 仅用于重制兼容旧地图的移位声。
+
+## 天律 · 掌界
+
+[synthesize_grasp.py](synthesize_grasp.py) 从本机 Radeon RX 7800 XT 独立生成的 13 条 Stable Audio 3 Medium 分轨构建六段直达声和两段爆炸反射。素材位于 `stable-audio/grasp_*.flac`，完整生成工作流保存在每条 FLAC 的 `prompt` 标签中，种子为 86120701–86120713。新生成的空间挤压、晶体、能量射束和爆炸分轨时长为 1.393–6.502 秒。
+
+仓库中的分轨已按游戏的空间声源要求转为 48 kHz 单声道。用 ComfyUI 重新生成 44.1 kHz 立体声素材时，可用以下命令转换并保留工作流。每个声道取 44% 的振幅，给重采样预留峰值余量。
+
+```sh
+ffmpeg -i grasp_blast_core_00001.flac -map_metadata 0 -af "pan=mono|c0=0.44*c0+0.44*c1,aresample=48000" -sample_fmt s16 grasp_blast_core.flac
+```
+
+| 游戏事件 | 时长 | 声部 |
+| --- | ---: | --- |
+| grasp_lock | 0.65 秒 | 立方体切开的精准晶体裂响 |
+| grasp_lift | 2.00 秒（循环） | 地块悬浮时的低频空间压力与回旋泛音 |
+| grasp_land | 1.50 秒 | 地块落定的结实冲击和冰蓝碎晶清音 |
+| grasp_charge | 2.00 秒（循环） | 能量转化时的高频等离子体共鸣 |
+| grasp_fire | 3.00 秒 | 超音速贯穿发射、亮电弧和射束余音 |
+| grasp_blast | 5.80 秒 | 瞬发裂响、低频连续爆轰、扩散风暴与远雷 |
+
+爆心的直达声包含独立生成的裂响、连续爆轰、风暴与宽阔反射素材。射束先响，爆炸声在 3 刻后触发。两个 `vault/grasp_blast_*` 反射声位于爆心两侧各 38 格，使用不同延时、变速与频带，时长均为 5.80 秒。直达爆炸声的混音响度约为 −14.7 LUFS，射束约为 −25.6 LUFS。脚本检查两个循环文件的接缝，并按游戏内变调曲线对 10 种物质量与 6 种起音间隔进行测试。将直达声和双侧反射叠加后，左右声道及单声道合并的最高真峰值为 −1.62 dBTP。
 
 ## 空间与方位
 

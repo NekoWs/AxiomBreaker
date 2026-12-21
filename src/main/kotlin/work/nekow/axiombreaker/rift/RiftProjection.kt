@@ -94,6 +94,7 @@ internal object RiftProjection {
         }
     }
     private val pending = Long2ObjectOpenHashMap<Rebuild>()
+    @Volatile private var settling = emptyMap<Long, LongOpenHashSet>()
 
     private fun column(pos: BlockPos) = BlockPos.asLong(pos.x, 0, pos.z)
 
@@ -130,10 +131,10 @@ internal object RiftProjection {
         return vanilla
     }
 
-    fun show(level: ClientLevel, plan: RiftPreview) {
+    fun show(level: ClientLevel, plan: RiftPreview, lifetime: Long = RiftTerrain.LIFETIME + 40L) {
         if (world !== level) reset()
         world = level
-        val cut = Cut(plan.id, level)
+        val cut = Cut(plan.id, level, level.gameTime + lifetime)
         var previous = Long.MIN_VALUE
         var patch: Patch? = null
         for (packed in plan.air) {
@@ -179,7 +180,26 @@ internal object RiftProjection {
         return palette
     }
 
-    fun projected(node: Long) = cuts.any { it.sections.containsKey(node) }
+    fun projected(node: Long) = cuts.any { it.sections.containsKey(node) } ||
+        settling.values.any { it.contains(node) }
+
+    /** Recompile the real destination while the detached models cover it.
+     * An empty sky section must not fade in slowly under a moving island. */
+    fun settle(id: Long, positions: LongArray) {
+        if (positions.isEmpty()) return
+        val nodes = LongOpenHashSet()
+        for (pos in positions) nodes.add(SectionPos.blockToSection(pos))
+        settling = settling + (id to nodes)
+        dirty.addAll(nodes)
+    }
+
+    fun uploaded(id: Long) = settling.get(id)?.none { dirty.contains(it) || pending.containsKey(it) } != false
+
+    fun settled(id: Long) {
+        val nodes = settling[id] ?: return
+        settling = settling - id
+        nodes.forEach { node: Long -> if (!projected(node)) waiting.remove(node) }
+    }
 
     fun reject(id: Long, positions: LongArray) {
         val cut = cuts.firstOrNull { it.id == id } ?: return
@@ -237,6 +257,7 @@ internal object RiftProjection {
         waiting.clear()
         appended.clear()
         pending.clear()
+        settling = emptyMap()
     }
 
     private fun refresh(key: Long) {
