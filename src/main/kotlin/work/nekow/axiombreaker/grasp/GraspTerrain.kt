@@ -12,6 +12,8 @@ import net.minecraft.world.entity.LivingEntity
 import net.minecraft.world.flag.FeatureFlagSet
 import net.minecraft.world.level.GameType
 import net.minecraft.world.level.LevelReader
+import net.minecraft.world.level.ChunkPos
+import net.minecraft.world.level.chunk.LevelChunk
 import net.minecraft.world.level.block.Block
 import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.LiquidBlock
@@ -62,32 +64,38 @@ internal object GraspTerrain {
         return true
     }
 
-    /** Releasing a floating sand column can remove every block in the
-     * column. Recheck the entire set after callbacks, before waking any. */
-    fun canWake(player: ServerPlayer, sight: RiftSight, gravity: Map<BlockPos, BlockState>): Boolean {
-        if (gravity.isEmpty()) return true
+    /** Both falling sand and flowing water can edit neighbouring terrain.
+     * Recheck the entire set after callbacks, before waking any. */
+    fun canWake(player: ServerPlayer, sight: RiftSight, suspended: Map<BlockPos, BlockState>): Boolean {
+        if (suspended.isEmpty()) return true
         val level = player.level()
         fun valid() = permitted(player, level) && player.isShiftKeyDown &&
             !level.captureBlockSnapshots && !level.restoringBlockSnapshots
         fun unchanged(pos: BlockPos, expected: BlockState) = allowed(level, player, sight, pos) &&
             level.getBlockState(pos) === expected && movable(player, pos, expected)
-        for ((pos, state) in gravity) {
+        for ((pos, state) in suspended) {
             if (!valid() || !unchanged(pos, state) ||
                 CommonHooks.fireBlockBreak(level, player.gameMode.gameModeForPlayer, player, pos, state).isCanceled)
                 return false
         }
-        return valid() && gravity.all { (pos, state) -> unchanged(pos, state) }
+        return valid() && suspended.all { (pos, state) -> unchanged(pos, state) }
     }
 
-    fun movable(player: ServerPlayer, pos: BlockPos, state: BlockState): Boolean {
+    // Only the selected volume carries water. Blasts retain the original
+    // dry-terrain filter so a coastal impact cannot drain an entire lake.
+    fun excavatable(player: ServerPlayer, pos: BlockPos, state: BlockState) =
+        state.fluidState.isEmpty && movable(player, pos, state)
+
+    private fun movable(player: ServerPlayer, pos: BlockPos, state: BlockState): Boolean {
         val level = player.level()
-        return !state.isAir && !state.hasBlockEntity() && state.fluidState.isEmpty &&
-            state.renderShape == RenderShape.MODEL && state.getDestroySpeed(level, pos) >= 0f &&
+        val water = Grasp.hasWater(state)
+        return !state.isAir && !state.hasBlockEntity() && (state.fluidState.isEmpty || water) &&
+            (state.renderShape == RenderShape.MODEL || water) && state.getDestroySpeed(level, pos) >= 0f &&
             state.canEntityDestroy(level, pos, player)
     }
 
     fun select(player: ServerPlayer, sight: RiftSight, data: GraspData, radius: Int): Pair<GraspMark, Double>? {
-        val hit = Grasp.ray(player, Grasp.RANGE)
+        val hit = Grasp.ray(player, Grasp.RANGE, water = true)
         if (hit.type != HitResult.Type.BLOCK) return null
         val anchor = hit.blockPos.immutable()
         val level = player.level()
@@ -103,7 +111,8 @@ internal object GraspTerrain {
                 if (!level.isInsideBuildHeight(pos)) continue
                 val state = chunk.getBlockState(pos)
                 // Bedrock at the bottom of a flat world is never part of the cut.
-                if (state.isAir || state.getDestroySpeed(level, pos) < 0f || state.block is LiquidBlock) continue
+                if (state.isAir || state.getDestroySpeed(level, pos) < 0f ||
+                    state.block is LiquidBlock && !Grasp.hasWater(state)) continue
                 if (!movable(player, pos, state) || data.marked(pos) || !level.worldBorder.isWithinBounds(pos)) return null
                 cells[pos] = state
                 top = pos
@@ -186,7 +195,7 @@ internal object GraspTerrain {
         for (p in BlockPos.betweenClosed(AABB(center, center).inflate(r))) {
             if (p.distToCenterSqr(center) > r * r || !level.isInWorldBounds(p) || !grip.sight.valid(p)) continue
             val state = level.getBlockState(p)
-            if (movable(grip.player, p, state) && !data.marked(p)) cells[p.immutable()] = state
+            if (excavatable(grip.player, p, state) && !data.marked(p)) cells[p.immutable()] = state
         }
         excavate(grip, center, r, cells, valid = grip::valid)
     }
@@ -215,16 +224,18 @@ internal object GraspTerrain {
                 if (state.isAir || near != mate && (!state.canSurvive(level, near) ||
                         state.canSurvive(excavated, near))) continue
                 if (near.distToCenterSqr(center) > (r + 2) * (r + 2) || !grip.sight.valid(near) ||
-                    !original(near) || data.marked(near) || !movable(grip.player, near, state)) return false
+                    !original(near) || data.marked(near) || !excavatable(grip.player, near, state)) return false
                 cells[near] = state
                 pending.addLast(near)
             }
         }
-        return commit(grip, cells, emptyMap(), valid) {
+        val committed = commit(grip, cells, emptyMap(), valid) {
             // A break hook may have just rebuilt a block with exactly the
             // same state. Recheck provenance after the last hook ran.
             cells.keys.all { original(it) && !data.marked(it) }
         }
+        if (committed) GraspHeat.publish(level, cells.keys)
+        return committed
     }
 
     private fun whole(cells: Map<BlockPos, BlockState>) = cells.all { (pos, state) ->
@@ -234,9 +245,78 @@ internal object GraspTerrain {
 
     private class Edit(val pos: BlockPos, val before: BlockState, val after: BlockState) {
         var notify = false
-        // Only suppress redundant interior notifications when all six final
-        // neighbours are either air or ordinary inert, solid blocks.
-        val simple = after.isAir || after.isSolidRender && after.block.javaClass == Block::class.java
+        // Interior water is held by the field. Its onPlace tick still runs
+        // through the normal scheduler, and unbinding wakes it explicitly.
+        val simple = after.isAir || after.block === Blocks.WATER ||
+            after.isSolidRender && after.block.javaClass == Block::class.java
+        var slot = 0
+    }
+
+    /** Small dense volumes get a sentinel on every face. Keep the sparse
+     * fallback for unusually separated edits and small excavation slices. */
+    private class EditIndex(private val edits: List<Edit>) {
+        private val x0 = edits.minOf { it.pos.x } - 1
+        private val y0 = edits.minOf { it.pos.y } - 1
+        private val z0 = edits.minOf { it.pos.z } - 1
+        private val sx = edits.maxOf { it.pos.x } - x0 + 2
+        private val sy = edits.maxOf { it.pos.y } - y0 + 2
+        private val sz = edits.maxOf { it.pos.z } - z0 + 2
+        private val volume = sx.toLong() * sy * sz
+        private val dense = if (volume <= 2_000_000 && volume <= edits.size.toLong() * 5)
+            arrayOfNulls<Edit>(volume.toInt()) else null
+        private val sparse = if (dense == null) Long2ObjectOpenHashMap<Edit>(edits.size) else null
+        private val stride = sx * sz
+        private val offsets = Direction.entries.map { it.stepX + it.stepY * stride + it.stepZ * sx }.toIntArray()
+
+        init {
+            for (edit in edits) {
+                if (dense != null) {
+                    edit.slot = slot(edit.pos)
+                    dense[edit.slot] = edit
+                } else sparse!!.put(edit.pos.asLong(), edit)
+            }
+        }
+
+        private fun slot(pos: BlockPos) = (pos.x - x0) + (pos.z - z0) * sx + (pos.y - y0) * stride
+        fun neighbor(edit: Edit, direction: Direction): Edit? =
+            if (dense != null) dense[edit.slot + offsets[direction.ordinal]]
+            else sparse!!.get(BlockPos.offset(edit.pos.asLong(), direction))
+        fun get(pos: BlockPos): Edit? =
+            if (dense != null) {
+                if (pos.x - x0 in 0 until sx && pos.y - y0 in 0 until sy && pos.z - z0 in 0 until sz)
+                    dense[slot(pos)] else null
+            } else sparse!!.get(pos.asLong())
+    }
+
+    /** Used for an uninterrupted validation pass only. Event callbacks
+     * are outside this cache and are followed by a fresh complete pass. */
+    private class Validation(val level: ServerLevel, val player: ServerPlayer, val sight: RiftSight) {
+        private val chunks = Long2ObjectOpenHashMap<LevelChunk>()
+        private val seams = it.unimi.dsi.fastutil.longs.Long2BooleanOpenHashMap()
+        private fun loaded(x: Int, y: Int, z: Int): Boolean {
+            val pos = BlockPos(x, y, z)
+            if (!level.isInValidBounds(pos)) return false
+            val key = ChunkPos.pack(x shr 4, z shr 4)
+            if (!seams.containsKey(key)) seams.put(key, level.isLoaded(pos))
+            return seams.get(key)
+        }
+        fun chunk(pos: BlockPos): LevelChunk? {
+            if (!level.isInWorldBounds(pos) || !level.worldBorder.isWithinBounds(pos) ||
+                !level.mayInteract(player, pos) || player.blockActionRestricted(level, pos, player.gameMode.gameModeForPlayer))
+                return null
+            val key = ChunkPos.pack(pos.x shr 4, pos.z shr 4)
+            val chunk = chunks.get(key) ?: run {
+                if (!sight.valid(pos)) return null
+                sight.chunk(pos.x, pos.z)?.also { chunks.put(key, it) } ?: return null
+            }
+            val x = pos.x
+            val z = pos.z
+            if ((x and 15) == 0 && !loaded(x - 1, pos.y, z) ||
+                (x and 15) == 15 && !loaded(x + 1, pos.y, z) ||
+                (z and 15) == 0 && !loaded(x, pos.y, z - 1) ||
+                (z and 15) == 15 && !loaded(x, pos.y, z + 1)) return null
+            return chunk
+        }
     }
 
     private fun commit(grip: GraspGrip, source: Map<BlockPos, BlockState>, dest: Map<BlockPos, BlockState>,
@@ -247,24 +327,24 @@ internal object GraspTerrain {
             level.capturedBlockSnapshots.isNotEmpty()) return false
         val capacity = source.size + dest.size
         val edits = ArrayList<Edit>(capacity)
-        val index = Long2ObjectOpenHashMap<Edit>(capacity)
         fun plan(pos: BlockPos, old: BlockState, state: BlockState) {
-            val edit = Edit(pos, old, state)
-            edits.add(edit)
-            index.put(pos.asLong(), edit)
+            edits.add(Edit(pos, old, state))
         }
+        val initial = Validation(level, player, grip.sight)
         for ((pos, state) in source) plan(pos, state, dest[pos] ?: air)
         for ((pos, state) in dest) {
             if (pos !in source) {
-                if (!allowed(level, player, grip.sight, pos)) return false
-                val old = level.getBlockState(pos)
+                val old = initial.chunk(pos)?.getBlockState(pos) ?: return false
                 if (!old.isAir) return false
                 plan(pos, old, state)
             }
         }
-        fun matches(placed: Boolean) = valid() && edits.all { edit ->
-            allowed(level, player, grip.sight, edit.pos) &&
-                level.getBlockState(edit.pos) === (if (placed) edit.after else edit.before)
+        fun matches(placed: Boolean): Boolean {
+            if (!valid()) return false
+            val validation = Validation(level, player, grip.sight)
+            return edits.all { edit ->
+                validation.chunk(edit.pos)?.getBlockState(edit.pos) === (if (placed) edit.after else edit.before)
+            }
         }
         if (!matches(false)) return false
         for ((pos, state) in source) {
@@ -278,16 +358,16 @@ internal object GraspTerrain {
 
         // A flower, torch or half-door across the boundary must not be broken
         // indirectly by the first neighbour update, bypassing its protection.
+        val index = EditIndex(edits)
         val neighbors = mutableMapOf<BlockPos, BlockState>()
         for (edit in edits) for (face in Direction.entries) {
-            val packed = BlockPos.offset(edit.pos.asLong(), face)
-            val other = index.get(packed)
+            val other = index.neighbor(edit, face)
             if (other != null) {
                 if (!other.simple) edit.notify = true
                 continue
             }
             edit.notify = true
-            val near = BlockPos.of(packed)
+            val near = edit.pos.relative(face)
             if (near in neighbors || !level.isInsideBuildHeight(near)) continue
             val old = level.getBlockState(near)
             if (!old.isAir && old.canSurvive(level, near)) neighbors[near] = old
@@ -323,7 +403,7 @@ internal object GraspTerrain {
                     for (snap in changes.asReversed()) {
                         // A callback may have installed a different block. Do
                         // not overwrite that external change during rollback.
-                        if (level.getBlockState(snap.pos) === index.get(snap.pos.asLong())?.after)
+                        if (level.getBlockState(snap.pos) === index.get(snap.pos)?.after)
                             snap.restore(QUIET or Block.UPDATE_CLIENTS)
                     }
                 } finally {
@@ -333,7 +413,7 @@ internal object GraspTerrain {
         }
         for (snap in changes) {
             val pos = snap.pos
-            val edit = index.get(pos.asLong()) ?: continue
+            val edit = index.get(pos) ?: continue
             val state = edit.after
             if (level.getBlockState(pos) !== state) continue
             state.onPlace(level, pos, snap.state, false)

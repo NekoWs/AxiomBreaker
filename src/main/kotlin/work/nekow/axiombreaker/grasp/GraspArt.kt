@@ -283,16 +283,20 @@ internal class GraspArt(frame: ProceduralFrame, origin: Vec3) : GraspBrush(frame
         if (amount <= 0) return
         val f = field.fraction.coerceIn(.0, 1.0)
         val power = Grasp.power(amount)
-        val compression = ease((f - .79) / .21)
-        val span = 2.4 + 13 * power
-        val r = span * (1 - .94 * compression) * (1 - .76 * field.collapse)
+        val compression = ease((f - .70) / .30)
+        // Hold a substantial stellar envelope even at maximum density.
+        // Only release collapses the envelope into the outgoing beam.
+        val distance = camera.distanceTo(at)
+        val span = min(5.5 + 36.0 * power, max(3.0, distance * .36))
+        val envelope = 1 - .92 * field.collapse
+        val r = span * (1 - .40 * compression) * envelope
         val (right, up) = basis(at)
         if (effects > .0)
             GlassOptics.grasp(20, at, Vec3.ZERO, Vec3.ZERO, t, power, effects * (.48 + .52 * sqrt(f)))
         if (effects > .0 && field.signal.owner == Minecraft.getInstance().player?.uuid)
             GlassOptics.grasp(23, at, Vec3.ZERO, Vec3.ZERO, t, compression,
                 effects * (.14 + .76 * sqrt(f)) * (1 - .74 * field.collapse))
-        billboard(14, at, r * 4.8, t, f, 1.0)
+        billboard(14, at, r * 3.4, t, f, 1.0)
         frame.layer("conversion", glow, ProceduralPriority.OUTLINE) { c ->
             // Sample recently consumed voxels at a fixed cost, independent of selection size.
             val first = Grasp.converted((field.elapsed - 11).coerceAtLeast(0), field.signal.total, field.order.size)
@@ -305,7 +309,7 @@ internal class GraspArt(frame: ProceduralFrame, origin: Vec3) : GraspBrush(frame
                 val u = ((t * (.035 + .023 * noise(seed + 4))) + noise(seed)) % 1
                 val bow = right.scale((noise(seed + 5) - .5) * span * 2).add(up.scale((noise(seed + 7) - .5) * span))
                 fun path(v: Double) = start.lerp(at, ease(v)).add(bow.scale(sin(PI * v)))
-                val strength = sin(PI * u) * (1 - .85 * compression)
+                val strength = sin(PI * u) * (1 - .42 * compression) * envelope
                 val p = path(u)
                 val q = path(max(.0, u - .045))
                 val w = .07 + .2 * power
@@ -321,17 +325,27 @@ internal class GraspArt(frame: ProceduralFrame, origin: Vec3) : GraspBrush(frame
                 val distance = r + span * (.22 + noise(i * 21) * 1.9) * (1 - u)
                 val p = at.add(direction.scale(distance))
                 val tip = at.add(direction.scale(distance + span * (.07 + .3 * noise(i + 13))))
-                val k = sin(PI * u) * (1 - .78 * compression)
+                val k = sin(PI * u) * (1 - .22 * compression) * envelope
                 c.stroke(p, tip, .025 + .14 * power, if (i % 4 == 0) GOLD else ICE, k, .0, .0)
             }
-            c.disc(at, right, up, r * .38, WHITE, 1.0, .92, 48)
-            c.star(at, max(.21, r * .37), CYAN, .93, 3.4 + 5.5 * compression)
-            // The mass collapses to a pinprick, but diffraction extends
-            // far beyond it, so a full core is legible even across a valley.
+            val axis = right.cross(up)
+            for (i in 0..2) {
+                val theta = t * (.018 + .009 * i) + i * TAU / 3
+                val a = right.scale(cos(theta)).add(up.scale(sin(theta)))
+                val b = right.scale(-sin(theta) * .53).add(up.scale(cos(theta) * .53))
+                    .add(axis.scale(if (i % 2 == 0) .85 else -.85))
+                val radius = span * (.91 + i * .17) * envelope
+                val phase = -t * (.10 + .026 * i) + i * 2.1
+                c.ring(at, a, b, radius, span * .019 * envelope, BLUE, .66, phase, .81, 56)
+                c.ring(at, a, b, radius, span * .0045 * envelope, if (i == 1) GOLD else ICE,
+                    .91, phase, .81, 56)
+            }
+            c.disc(at, right, up, r * .53, WHITE, .97, .86, 48)
+            c.star(at, max(.12, r * .21), CYAN, .92, 2.6 + 2.4 * compression)
             for (sign in signs) {
-                val end = at.add(right.scale(sign * span * (1.6 + compression * 2.8)))
-                c.stroke(at, end, span * .107, BLUE, .72, .0, .0)
-                c.stroke(at, end, span * .026, WHITE, .99, .0, .0)
+                val end = at.add(right.scale(sign * span * (1.45 + compression * 1.8) * envelope))
+                c.stroke(at, end, span * .09 * envelope, BLUE, .72, .0, .0)
+                c.stroke(at, end, span * .018 * envelope, WHITE, .99, .0, .0)
             }
         }
     }

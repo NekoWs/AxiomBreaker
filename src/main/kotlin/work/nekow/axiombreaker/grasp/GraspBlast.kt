@@ -28,17 +28,26 @@ internal class GraspBlast(frame: ProceduralFrame, private val shot: GraspShot) :
             GlassOptics.grasp(19, end, Vec3.ZERO, Vec3.ZERO, age, power, effects * (.52 + .48 * light))
         if (t < 2.4) {
             val collapse = ease(t / 2.4)
-            billboard(14, shot.core, (1.2 + 7 * power) * (1 - .94 * collapse), t, 1.0, 1 - collapse * .36)
+            val span = min(5.5 + 36.0 * power, max(3.0, camera.distanceTo(shot.core) * .36))
+            billboard(14, shot.core, span * 2.04 * (1 - .94 * collapse), t, power, 1 - collapse * .36)
+        }
+        if (t in 2.4..13.0) {
+            val u = (t - 2.4) / 10.6
+            val span = min(5.5 + 36.0 * power, max(3.0, camera.distanceTo(shot.core) * .36))
+            frame.layer("release", glow, ProceduralPriority.OUTLINE) { c ->
+                val (right, up) = basis(shot.core)
+                val rim = span * (.22 + .94 * ease(u))
+                val fade = (1 - u).pow(2.0)
+                c.ring(shot.core, right, up, rim, span * .046 * fade, BLUE, .81 * fade, steps = 80)
+                c.ring(shot.core, right, up, rim, span * .009 * fade, ICE, fade, steps = 80)
+                c.star(shot.core, span * .18 * fade, CYAN, fade, 2.9)
+            }
         }
         if (t in 2.4..18.0) {
             frame.layer("channel", alpha, ProceduralPriority.OUTLINE) { beam(it, false) }
             frame.layer("corona", glow, ProceduralPriority.OUTLINE) { beam(it, true) }
         }
         if (age < .0) return
-        if (shot.impact && age in 13.0..186.0 && effects > .0) {
-            val heat = ease((age - 13.0) / 17.0) * (1 - ease((age - 76.0) / 110.0))
-            GlassOptics.grasp(24, end, Vec3.ZERO, Vec3.ZERO, age / 20.0, radius, heat * effects)
-        }
         if (age >= 101.0) return
         val phase = (seconds - .235) / .24
         if (phase in .0..1.0 && light == 1.0 && effects > .0)

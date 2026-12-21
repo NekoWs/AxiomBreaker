@@ -20,6 +20,14 @@ void main() {
     pane = vec4(packedNode.r, Color.a, UV0.y, floor(packedNode.b / 4.0) / 63.0);
     material = vec2(packedNode.g, mod(packedNode.b, 4.0) - 1.0);
     gl_Position = ProjMat * vec4(viewPoint, 1.0);
+    if (packedNode.r == 24.0) {
+        // Real wall coordinates and local cooling age in ticks. Bias towards
+        // the camera only enough to avoid coplanar depth-test flicker.
+        material = UV0;
+        axis = vec2(packedNode.b, 0.0);
+        gl_Position.z *= 1.00010;
+        return;
+    }
     if (packedNode.r >= 13.0) {
         axis = UV0;
         material.x = 2.0 * material.x - 1.0;

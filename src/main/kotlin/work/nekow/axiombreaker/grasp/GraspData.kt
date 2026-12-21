@@ -21,11 +21,25 @@ internal class GraspMark(
     val anchor: BlockPos, val lift: Int, val total: Int, val cells: MutableMap<BlockPos, BlockState>,
     val radius: Int = 4
 ) {
-    fun prune(level: ServerLevel, removed: (BlockPos) -> Unit = {}): Boolean = cells.entries.removeIf { (pos, state) ->
-        val chunk = level.chunkSource.getChunkNow(pos.x shr 4, pos.z shr 4)
-        val gone = chunk != null && !Grasp.sameMatter(chunk.getBlockState(pos), state)
-        if (gone) removed(pos)
-        gone
+    fun prune(level: ServerLevel, removed: (BlockPos) -> Unit = {}): Boolean {
+        var updated = false
+        val pruned = cells.entries.removeIf { entry ->
+            val pos = entry.key
+            val chunk = level.chunkSource.getChunkNow(pos.x shr 4, pos.z shr 4) ?: return@removeIf false
+            val state = chunk.getBlockState(pos)
+            if (state === entry.value) return@removeIf false
+            // Neighbour updates can change a wet stair or a kelp tip during
+            // publication, before this mark is attached to the dimension.
+            if (Grasp.sameMatter(entry.value, state)) {
+                entry.setValue(state)
+                updated = true
+                false
+            } else {
+                removed(pos)
+                true
+            }
+        }
+        return pruned || updated
     }
 
     companion object {
@@ -133,8 +147,13 @@ internal class GraspData(private val marks: MutableMap<UUID, GraspMark> = linked
         val mark = marks[owner] ?: return
         this[owner] = null
         for ((pos, state) in mark.cells) {
-            if (state.block is FallingBlock && level.isLoaded(pos) && level.getBlockState(pos).block === state.block)
-                level.scheduleTick(pos, state.block, 2)
+            if (state.block !is FallingBlock && !Grasp.hasWater(state)) continue
+            if (!level.isLoaded(pos) || level.getBlockState(pos) !== state) continue
+            if (state.block is FallingBlock) level.scheduleTick(pos, state.block, 2)
+            if (Grasp.hasWater(state)) {
+                val type = state.fluidState.type
+                level.scheduleTick(pos, type, type.getTickDelay(level))
+            }
         }
     }
 
@@ -144,7 +163,8 @@ internal class GraspData(private val marks: MutableMap<UUID, GraspMark> = linked
         val saved = mark.cells[pos] ?: return
         // Updating a leaf's distance or a stair's shape is not a new block.
         // Breaking and placing even an identical block severs the binding.
-        if (Grasp.sameMatter(old, saved) && Grasp.sameMatter(state, old)) {
+        val waterLeftBehind = Grasp.hasWater(old) && state === old.fluidState.createLegacyBlock()
+        if (Grasp.sameMatter(old, saved) && (Grasp.sameMatter(state, old) || waterLeftBehind)) {
             mark.cells[pos] = state
         } else {
             mark.cells.remove(pos)
@@ -162,7 +182,7 @@ internal class GraspData(private val marks: MutableMap<UUID, GraspMark> = linked
             Supplier { GraspData() }, codec)
         // The hot block-change hook must never ask storage to load a file.
         private val attached = WeakHashMap<ServerLevel, GraspData>()
-        // Reattach before the very first falling-block tick after a restart.
+        // Reattach before the first falling-block or fluid tick after a restart.
         // Merely visiting a dimension must not create a new saved data file.
         fun attach(level: ServerLevel) {
             level.dataStorage.get(type)?.let { attached[level] = it }

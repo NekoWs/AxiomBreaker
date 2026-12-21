@@ -38,9 +38,14 @@ internal object RiftProjection {
     private const val OPEN: Byte = 1
     private val air = Blocks.AIR.defaultBlockState()
     private class Cell(val pos: BlockPos, val before: BlockState)
-    private class Patch(val chunk: LevelChunk) {
+    private class Patch(val chunk: LevelChunk, dense: Boolean = false) {
         val cells = ArrayList<Cell>()
+        // A lift usually fills most of a section. Store the snapshot by
+        // local index instead of allocating a second list of voxel objects.
+        val volume = if (dense) arrayOfNulls<BlockState>(4096) else null
         val changes = ByteArray(4096)
+        // Each of the 27 neighbouring sections needs at most one notification.
+        var touchMask = 0
         fun add(cell: Cell) {
             cells.add(cell)
             changes[SectionPos.sectionRelativePos(cell.pos).toInt()] = OPEN
@@ -59,6 +64,34 @@ internal object RiftProjection {
         fun sunlight() {
             if (!level.dimensionType().hasSkyLight()) return
             val cursor = BlockPos.MutableBlockPos()
+            if (id < 0) {
+                // Query each occupied x/z column once even for a deep cut.
+                val checked = LongOpenHashSet()
+                for (patch in sections.values) {
+                    val chunk = patch.chunk
+                    if (!checked.add(chunk.pos.pack())) continue
+                    val x0 = chunk.pos.x shl 4
+                    val z0 = chunk.pos.z shl 4
+                    for (x in x0 until x0 + 16) for (z in z0 until z0 + 16) {
+                        var y = chunk.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z)
+                        cursor.set(x, y, z)
+                        if (change(cursor) != OPEN) continue
+                        val local = SectionPos.sectionRelativePos(cursor).toInt() and 0xff0
+                        y--
+                        while (y >= level.minY) {
+                            val slice = sections.get(SectionPos.asLong(x shr 4, y shr 4, z shr 4))
+                            val floor = y and -16
+                            while (y >= floor && slice?.changes?.get(local or (y and 15)) == OPEN) y--
+                            if (y < floor) continue
+                            cursor.setY(y)
+                            if (!chunk.getBlockState(cursor).isAir) break
+                            y--
+                        }
+                        exposed.put(BlockPos.asLong(x, 0, z), y)
+                    }
+                }
+                return
+            }
             for (patch in sections.values) for (cell in patch.cells) {
                 val p = cell.pos
                 if (patch.chunk.getHeight(Heightmap.Types.MOTION_BLOCKING, p.x, p.z) != p.y) continue
@@ -86,6 +119,10 @@ internal object RiftProjection {
         private val old = section.getSectionMesh()
         var refresh = false
         var forced = false
+        // A completely empty section uses the same singleton before and
+        // after upload. Its timeout must not stall the rest of the island.
+        fun occupiesSlot() = !synchronous && !(section.getSectionMesh() === CompiledSectionMesh.EMPTY &&
+            (old === CompiledSectionMesh.EMPTY || old === CompiledSectionMesh.UNCOMPILED))
         fun expired(now: Long) = !synchronous && now - started > 750_000_000L
         fun due(now: Long) = synchronous && now - started >= (RiftClient.IMPACT_MS - 30) * 1_000_000L
         fun uploaded(): Boolean {
@@ -158,17 +195,50 @@ internal object RiftProjection {
                 previous = node
                 patch = cut.sections.get(node)
                 if (patch == null && level.isLoaded(pos)) {
-                    patch = Patch(level.getChunkAt(pos))
+                    patch = Patch(level.getChunkAt(pos), id < 0)
                     cut.sections.put(node, patch)
                 }
             }
             val section = patch ?: continue
             val before = states?.get(i) ?: section.chunk.getBlockState(pos)
             if (before.isAir) continue
-            section.add(Cell(pos, before))
-            SectionPos.aroundAndAtBlockPos(pos) { cut.touched.add(it) }
+            if (id >= 0) {
+                section.add(Cell(pos, before))
+                SectionPos.aroundAndAtBlockPos(pos) { cut.touched.add(it) }
+            } else {
+                val index = SectionPos.sectionRelativePos(pos).toInt()
+                section.volume!![index] = before
+                section.changes[index] = OPEN
+                // Interior blocks only dirty their own section. Record border
+                // intersections using one bit per adjacent section.
+                val x = pos.x and 15
+                val y = pos.y and 15
+                val z = pos.z and 15
+                var mask = section.touchMask
+                if (mask != 0x7ffffff) {
+                    if (x in 1..14 && y in 1..14 && z in 1..14) {
+                        section.touchMask = mask or (1 shl 13)
+                    } else {
+                        for (a in (if (x == 0) 0 else 1)..(if (x == 15) 2 else 1))
+                            for (b in (if (y == 0) 0 else 1)..(if (y == 15) 2 else 1))
+                                for (c in (if (z == 0) 0 else 1)..(if (z == 15) 2 else 1))
+                                    mask = mask or (1 shl (a * 9 + b * 3 + c))
+                        section.touchMask = mask
+                    }
+                }
+            }
         }
-        cut.sections.values.removeIf { it.cells.isEmpty() }
+        if (id < 0) for (entry in cut.sections.long2ObjectEntrySet()) {
+            val node = entry.longKey
+            var bits = entry.value.touchMask
+            while (bits != 0) {
+                val i = Integer.numberOfTrailingZeros(bits)
+                bits = bits and (bits - 1)
+                cut.touched.add(SectionPos.asLong(SectionPos.x(node) + i / 9 - 1,
+                    SectionPos.y(node) + i / 3 % 3 - 1, SectionPos.z(node) + i % 3 - 1))
+            }
+        }
+        cut.sections.values.removeIf { it.touchMask == 0 && it.cells.isEmpty() }
         if (!cut.sections.isEmpty()) {
             cut.sunlight()
             dirty.addAll(cut.touched)
@@ -185,12 +255,21 @@ internal object RiftProjection {
         for (cut in active) {
             val patch = cut.sections.get(key) ?: continue
             if (patch.chunk !== chunk) continue
-            val copy = palette ?: chunk.getSection(index).states.copy()
-            for (cell in patch.cells) {
+            val originalSection = chunk.getSection(index)
+            val copy = palette ?: originalSection.states.copy()
+            val volume = patch.volume
+            if (volume != null) for (i in volume.indices) {
+                val before = volume[i] ?: continue
+                val x = i shr 8
+                val y = i and 15
+                val z = (i shr 4) and 15
+                if (originalSection.getBlockState(x, y, z) === before)
+                    copy.getAndSetUnchecked(x, y, z, air)
+            } else for (cell in patch.cells) {
                 val x = cell.pos.x and 15
                 val y = cell.pos.y and 15
                 val z = cell.pos.z and 15
-                if (chunk.getSection(index).getBlockState(x, y, z) === cell.before)
+                if (originalSection.getBlockState(x, y, z) === cell.before)
                     copy.getAndSetUnchecked(x, y, z, air)
             }
             palette = copy
@@ -254,13 +333,17 @@ internal object RiftProjection {
         val cut = cuts.firstOrNull { it.id == id } ?: return
         cuts = cuts - cut
         if (cut.level !== Minecraft.getInstance().level) return
-        if (id < 0) asynchronous.addAll(cut.touched)
+        if (id < 0) {
+            asynchronous.addAll(cut.touched)
+            dirty.addAll(cut.touched)
+        }
         // Let vanilla relight the finished terrain. Only cancellations or
         // changed blocks require an immediate geometry correction.
         cut.touched.forEach { key: Long ->
             if (!projected(key)) waiting.remove(key)
             refresh(key)
         }
+        if (id < 0) return
         for (patch in cut.sections.values) {
             for (cell in patch.cells) {
                 if (!cut.level.getBlockState(cell.pos).isAir)
@@ -335,26 +418,40 @@ internal object RiftProjection {
         val cache = RenderRegionCache()
         val now = Util.getNanos()
         if (!pending.isEmpty()) complete(event, cache, now)
+        // Creating regions and copying their palettes happens here on the
+        // extraction thread, even when the subsequent compile is asynchronous.
+        // Bound that work and the number of outstanding lift recompiles.
+        val started = Util.getNanos()
+        var liftBudget = 6
+        var liftPending = pending.values.count { it.occupiesSlot() }
         val iter = dirty.iterator()
         while (iter.hasNext()) {
             val key = iter.nextLong()
+            val async = asynchronous.contains(key) || cuts.any { it.id < 0 && it.touched.contains(key) } ||
+                settling.any { it.key < 0 && it.value.contains(key) }
+            if (async && pending.get(key)?.synchronous != true &&
+                (liftPending >= 18 || liftBudget <= 0 || liftBudget < 6 && Util.getNanos() - started > 2_000_000L)) continue
             val section = area.getRenderSectionAt(SectionPos.of(key).origin())
             if (section == null || section.sectionNode != key || !present.contains(key)) {
                 refresh(key)
                 if (projected(key)) waiting.add(key)
+                iter.remove()
+                asynchronous.remove(key)
                 continue
+            }
+            if (async) {
+                liftBudget--
+                liftPending++
             }
             val extra = ClientHooks.gatherAdditionalRenderers(section.renderOrigin, event.level)
             val region = cache.createRegion(event.level, key)
             if (section.getSectionMesh() !== CompiledSectionMesh.EMPTY || projected(key)) {
-                val async = asynchronous.contains(key) || cuts.any { it.id < 0 && it.touched.contains(key) } ||
-                    settling.any { it.key < 0 && it.value.contains(key) }
                 pending.put(key, Rebuild(section, now, !async))
             }
             section.compileAsync(region, extra)
+            iter.remove()
+            asynchronous.remove(key)
         }
-        dirty.clear()
-        asynchronous.clear()
     }
 
     private fun visibleNodes(event: ExtractLevelRenderStateEvent, area: ViewArea): LongOpenHashSet {
@@ -368,7 +465,7 @@ internal object RiftProjection {
                 val key = entry.longKey
                 if (present.contains(key)) continue
                 val patch = entry.value
-                val origin = patch.cells.first().pos
+                val origin = patch.cells.firstOrNull()?.pos ?: SectionPos.of(key).origin()
                 if (event.level.getChunkAt(origin) !== patch.chunk) continue
                 val section = area.getRenderSectionAt(origin) ?: continue
                 if (section.sectionNode != key || !event.frustum.isVisible(section.boundingBox)) continue

@@ -21,6 +21,7 @@ import net.neoforged.neoforge.client.event.*
 import net.neoforged.neoforge.event.GameShuttingDownEvent
 import org.joml.Matrix4f
 import work.nekow.axiombreaker.Manifestation
+import work.nekow.axiombreaker.grasp.GraspAfterheat
 import java.util.Optional
 import java.util.OptionalDouble
 import kotlin.math.asin
@@ -74,7 +75,7 @@ internal object GlassOptics {
         // A full-screen impact is composited last, over all ordinary lenses.
         val depth = when (color ushr 16 and 255) {
             12, 17, 22 -> -1.0
-            19, 20, 23, 24 -> Double.MAX_VALUE
+            19, 20, 23 -> Double.MAX_VALUE
             else -> a.lengthSqr() + b.lengthSqr() + c.lengthSqr()
         }
     }
@@ -151,7 +152,7 @@ internal object GlassOptics {
         fun face(a: Vec3, b: Vec3, c: Vec3, uv: PrismMotion.Face) {
             batch.add(Facet(a, b, c, uv, color, time.toFloat(), detail.toFloat()))
         }
-        if (mode == 17 || mode == 19 || mode == 20 || mode in 22..24) {
+        if (mode == 17 || mode == 19 || mode == 20 || mode in 22..23) {
             face(p, p, p, PrismMotion.Face(0, 1, 2))
             return
         }
@@ -166,7 +167,7 @@ internal object GlassOptics {
     @JvmStatic @SubscribeEvent
     fun draw(event: RenderLevelStageEvent.AfterLevel) {
         val batch = event.levelRenderState.getRenderData(key)
-        if (batch.isNullOrEmpty()) {
+        if (batch.isNullOrEmpty() && !GraspAfterheat.active(event.levelRenderState)) {
             copy?.destroyBuffers()
             copy = null
             return
@@ -186,8 +187,9 @@ internal object GlassOptics {
         buffer.endDraw()
         val draw = buffer.appendDraw(DefaultVertexFormat.POSITION_TEX_COLOR, PrimitiveTopology.TRIANGLES)
         val writer = buffer.getVertexBuilder(draw)
-        batch.sortByDescending { it.depth }
-        for (face in batch) {
+        GraspAfterheat.write(event.levelRenderState, writer)
+        batch?.sortByDescending { it.depth }
+        for (face in batch.orEmpty()) {
             fun vertex(p: Vec3, node: Int) {
                 // Green/blue retain the material coordinates after separation.
                 val attributes = face.color or ((node / 3) shl 8) or (node % 3)

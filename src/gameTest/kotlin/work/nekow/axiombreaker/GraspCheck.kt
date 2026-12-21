@@ -40,6 +40,7 @@ import java.util.UUID
 import java.util.function.Consumer
 import kotlin.math.atan
 import kotlin.math.floor
+import kotlin.math.roundToInt
 
 @EventBusSubscriber(modid = "axiombreaker")
 object GraspCheck {
@@ -70,7 +71,7 @@ object GraspCheck {
                 helper.runAfterDelay(6) {
                     try {
                         mountain(helper)
-                        helper.succeed()
+                        water(helper)
                     } catch (e: IllegalStateException) {
                         error("${e.message} @ ${e.stackTrace.firstOrNull()}")
                     } finally {
@@ -108,6 +109,24 @@ object GraspCheck {
             val shot = GraspShot(owner, Vec3(.5,84.0,94.5), Vec3(9.0,62.0,23.0), 1, true)
             GraspShot.codec.encode(buf, shot)
             check(GraspShot.codec.decode(buf) == shot && !buf.isReadable)
+            // Several sections, including negative coordinates, sparse
+            // words, full slices, and one protected cell in the middle.
+            val area = BlockPos.betweenClosed(BlockPos(-1, -1, -1), BlockPos(15, 15, 15)).map { it.immutable() }
+            val deniedCell = BlockPos(11, 8, 12)
+            val opened = mutableSetOf<BlockPos>()
+            val cuts = GraspHeat.collect(area) { it != deniedCell }
+            check(cuts.size == 8)
+            for (cut in cuts) {
+                GraspHeat.codec.encode(buf, cut)
+                check(buf.readableBytes() in 24..536)
+                val decoded = GraspHeat.codec.decode(buf)
+                check(decoded.section == cut.section && decoded.removed == cut.removed && !buf.isReadable)
+                val base = net.minecraft.core.SectionPos.of(decoded.section).origin()
+                decoded.removed.stream().forEach { idx ->
+                    opened.add(base.offset(idx and 15, idx shr 8, (idx shr 4) and 15))
+                }
+            }
+            check(opened == area.toSet() - deniedCell)
             for (cancel in listOf(false,true)) {
                 val control = GraspControl(23, cancel)
                 GraspControl.codec.encode(buf, control)
@@ -155,7 +174,8 @@ object GraspCheck {
 
     /** The sparse fixture exercises the full footprint, depth, maximum
      * displacement, packet, and return shot without slowing down normal CI.
-     * Set AXIOM_GRASP_DENSE=1 to fill and move all 274,625 blocks. */
+     * Set AXIOM_GRASP_DENSE=1 to fill and move all 274,625 blocks, or
+     * water to put a lake and a waterlogged shelf across the top. */
     private fun mountain(helper: GameTestHelper) {
         val level = helper.level
         val player = FakePlayerFactory.get(level, GameProfile(UUID.randomUUID(), "[AxiomMountain]"))
@@ -169,7 +189,17 @@ object GraspCheck {
             floor(root.z / 16).toInt() * 16 + 8)
         val stone = Blocks.STONE.defaultBlockState()
         val air = Blocks.AIR.defaultBlockState()
-        val dense = System.getenv("AXIOM_GRASP_DENSE") == "1"
+        val mode = System.getenv("AXIOM_GRASP_DENSE")
+        val dense = mode == "1" || mode == "water"
+        val wet = mode == "water"
+        val water = Blocks.WATER.defaultBlockState()
+        val shelf = Blocks.STONE_SLAB.defaultBlockState().setValue(BlockStateProperties.WATERLOGGED, true)
+        fun material(p: BlockPos) = when {
+            !wet -> stone
+            p.y > a.y - 12 -> water
+            p.y == a.y - 12 -> shelf
+            else -> stone
+        }
         val points = BlockPos.betweenClosed(a.offset(-32,-64,-32), a.offset(32,0,32))
             .asSequence().filter { dense || it.y == a.y || it == a.below(64) }.map { it.immutable() }.toList()
         val positions = points.flatMap { listOf(it, it.above(128)) }
@@ -195,7 +225,7 @@ object GraspCheck {
         level.gameRules.set(rule,true,level.server)
         NeoForge.EVENT_BUS.addListener(BreakBlockEvent::class.java, veto)
         try {
-            for (p in points) level.setBlock(p, stone, 2 or 16)
+            for (p in points) level.setBlock(p, material(p), 2 or 16)
             val t0 = System.nanoTime()
             check(staff.use(level,player,hand).consumesAction() && player.isUsingItem) {
                 val sight = RiftSight(player)
@@ -209,7 +239,7 @@ object GraspCheck {
             val t2 = System.nanoTime()
             val mark = checkNotNull(data[player.uuid]) { "Maximum lift failed at $a" }
             check(mark.anchor == a.above(128) && mark.cells.size == points.size && mark.radius == 32)
-            check(points.all { level.getBlockState(it).isAir && level.getBlockState(it.above(128)) === stone })
+            check(points.all { level.getBlockState(it).isAir && level.getBlockState(it.above(128)) === material(it) })
             val ops = net.minecraft.nbt.NbtOps.INSTANCE
             val saved = GraspMark.codec.encodeStart(ops, mark).getOrThrow()
             val loaded = GraspMark.codec.parse(ops, saved).getOrThrow()
@@ -225,7 +255,7 @@ object GraspCheck {
             check(data[player.uuid] == null && positions.all { level.getBlockState(it).isAir })
             val heap = java.lang.management.ManagementFactory.getMemoryPoolMXBeans()
                 .filter { it.type == java.lang.management.MemoryType.HEAP }.sumOf { it.peakUsage.used } shr 20
-            println("AXIOM_GRASP cells=${points.size} selectMs=${(t1-t0)/1e6} liftMs=${(t2-t1)/1e6} consumeMs=${(t4-t3)/1e6} heapPoolPeaksMiB=$heap")
+            println("AXIOM_GRASP cells=${points.size} wet=$wet selectMs=${(t1-t0)/1e6} liftMs=${(t2-t1)/1e6} consumeMs=${(t4-t3)/1e6} heapPoolPeaksMiB=$heap")
 
             protect = true
             for (p in listOf(a, vetoAt, a.west(24))) level.setBlockAndUpdate(p, stone)
@@ -255,6 +285,127 @@ object GraspCheck {
             player.setItemInHand(hand,ItemStack.EMPTY)
             for (p in positions) if (!level.getBlockState(p).isAir) level.setBlock(p, air, 2 or 16)
             level.gameRules.set(rule,oldRule,level.server)
+        }
+    }
+
+    /** Use actual server fluid ticks: suspended water must neither spread nor
+     * lose its level, while a neighbouring unmarked source falls normally. */
+    private fun water(helper: GameTestHelper) {
+        val level = helper.level
+        val player = FakePlayerFactory.get(level, GameProfile(UUID.randomUUID(), "[GraspWater]"))
+        val hand = InteractionHand.MAIN_HAND
+        val staff = ItemStack(BuiltInRegistries.ITEM.getValue(id("grasp")))
+        val rule = GraspTerrain.enabled.get()
+        val oldRule = level.gameRules.get(rule)
+        val data = GraspData.get(level)
+        val root = BlockPos.containing(helper.absoluteVec(Vec3(.5, .0, .5)))
+        val a = BlockPos((root.x and -16) + 8, level.maxY - 50, (root.z and -16) + 8)
+        val height = Grasp.height(90f, 65f, 5.0, Grasp.RISE).roundToInt()
+        val above = a.above(height)
+        val water = Blocks.WATER.defaultBlockState()
+        val air = Blocks.AIR.defaultBlockState()
+        val slab = Blocks.STONE_SLAB.defaultBlockState().setValue(BlockStateProperties.WATERLOGGED, true)
+        val current = water.setValue(BlockStateProperties.LEVEL, 4)
+        val lily = a.north(3)
+        val mined = a.offset(-3, 0, 3)
+        val samples = linkedMapOf(
+            a to water, a.below() to water, a.below(2) to water,
+            a.east(3) to slab, a.west(3) to current, mined to slab,
+            lily to water, lily.above() to Blocks.LILY_PAD.defaultBlockState(),
+            a.south(3).below() to Blocks.STONE.defaultBlockState(), a.south(3) to Blocks.SEAGRASS.defaultBlockState()
+        )
+        val control = above.east(6)
+        val region = BlockPos.betweenClosed(a.offset(-5,-5,-5), above.offset(7,2,5))
+        check(region.all { level.getBlockState(it).isAir })
+        var deny = true
+        var refused = false
+        val protect = Consumer<BreakBlockEvent> {
+            if (it.player === player && it.pos == above.east(3) && deny) {
+                refused = true
+                it.isCanceled = true
+            }
+        }
+        fun finish() {
+            NeoForge.EVENT_BUS.unregister(protect)
+            player.stopUsingItem()
+            GraspStaff.cancel(player)
+            data[player.uuid] = null
+            player.setItemInHand(hand, ItemStack.EMPTY)
+            for (p in region) if (!level.getBlockState(p).isAir) level.setBlock(p, air, 2 or 16)
+            level.gameRules.set(rule, oldRule, level.server)
+        }
+        fun stage(action: () -> Unit) {
+            try {
+                action()
+            } catch (e: Throwable) {
+                finish()
+                error("Water: ${e.message} @ ${e.stackTrace.firstOrNull()}")
+            }
+        }
+        NeoForge.EVENT_BUS.addListener(BreakBlockEvent::class.java, protect)
+        stage {
+            level.gameRules.set(rule, true, level.server)
+            player.gameMode.changeGameModeForPlayer(GameType.SURVIVAL)
+            player.setItemInHand(hand, staff)
+            player.snapTo(Vec3.atCenterOf(a).add(.0, 24.0, .0), 0f, 90f)
+            player.setChunkTrackingView(ChunkTrackingView.of(player.chunkPosition(), 16))
+            GraspStaff.scale(player, 4)
+            for ((p, state) in samples) level.setBlock(p, state, 2 or 16)
+            check(Grasp.ray(player, Grasp.RANGE, water = true).blockPos == a)
+            check(Grasp.ray(player, Grasp.REACH).blockPos != a)
+            check(staff.use(level, player, hand).consumesAction())
+            player.xRot = 65f
+            player.releaseUsingItem()
+            val mark = checkNotNull(data[player.uuid])
+            check(mark.anchor == above && mark.cells == samples.mapKeys { it.key.above(height) })
+            check(!GraspTerrain.excavatable(player, above, water) && !GraspTerrain.excavatable(player, above.east(3), slab))
+            for (block in listOf(Blocks.KELP, Blocks.KELP_PLANT, Blocks.KELP, Blocks.WATER)) {
+                level.setBlock(above, block.defaultBlockState(), 2 or 16)
+                check(data.marked(above) && mark.cells[above] === level.getBlockState(above))
+            }
+            check(level.destroyBlock(mined.above(height), false))
+            check(mark.cells[mined.above(height)] === water)
+            samples[mined] = water
+            check(samples.keys.all { level.getBlockState(it).isAir })
+            val ops = net.minecraft.nbt.NbtOps.INSTANCE
+            val saved = GraspMark.codec.encodeStart(ops, mark).getOrThrow()
+            data[player.uuid] = GraspMark.codec.parse(ops, saved).getOrThrow()
+            val order = Grasp.order(above, mark.cells, level)
+            check(order.indexOf(lily.above(height + 1)) < order.indexOf(lily.above(height)))
+            check(staff.use(level, player, hand).consumesAction())
+            LivingEntity::class.java.getDeclaredField("useItemRemaining").apply { isAccessible = true }
+                .setInt(player, Grasp.HOLD - 5)
+            player.xRot = -90f
+            player.releaseUsingItem()
+            check(data[player.uuid]?.cells?.size == samples.size - 1 && level.getBlockState(above.below(2)).isAir)
+            repeat(12) { player.cooldowns.tick() }
+            player.isShiftKeyDown = true
+            check(staff.use(level, player, hand) == InteractionResult.FAIL && refused)
+            for ((p, state) in checkNotNull(data[player.uuid]).cells) {
+                if (Grasp.hasWater(state)) level.scheduleTick(p, state.fluidState.type, 1)
+            }
+            level.setBlockAndUpdate(control, water)
+        }
+        helper.runAfterDelay(7) {
+            stage {
+                check(!level.getFluidState(control.below()).isEmpty) { "Unmarked water did not flow" }
+                for ((p, state) in samples) if (p != a.below(2)) {
+                    check(level.getBlockState(p.above(height)) === state) { "Water changed at $p" }
+                }
+                check(listOf(above.below(2), above.east(), above.east(2), above.east(3).below(),
+                    above.west(3).below(), above.south(3).east(), mined.above(height - 1)).all { level.getBlockState(it).isAir })
+                deny = false
+                check(staff.use(level, player, hand).consumesAction() && data[player.uuid] == null)
+            }
+        }
+        helper.runAfterDelay(14) {
+            stage {
+                check(!level.getFluidState(above.below(2)).isEmpty) { "Source did not resume" }
+                check(level.getBlockState(above.west(3)) !== current) { "Current did not resume" }
+                check(!level.getFluidState(above.east(2)).isEmpty) { "Waterlogged slab did not resume" }
+            }
+            finish()
+            helper.succeed()
         }
     }
 

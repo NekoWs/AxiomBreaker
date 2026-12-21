@@ -1,11 +1,20 @@
 package work.nekow.axiombreaker.grasp
 
+import com.mojang.blaze3d.vertex.VertexConsumer
+import com.mojang.blaze3d.vertex.PoseStack
+import it.unimi.dsi.fastutil.ints.IntArrayList
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet
+import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
+import net.minecraft.client.renderer.block.FluidRenderer
+import net.minecraft.client.renderer.block.ModelBlockRenderer
 import net.minecraft.client.renderer.block.MovingBlockRenderState
+import net.minecraft.client.renderer.chunk.ChunkSectionLayer
+import net.minecraft.client.renderer.rendertype.RenderTypes
 import net.minecraft.core.BlockPos
 import net.minecraft.core.Direction
+import net.minecraft.core.SectionPos
 import net.minecraft.resources.Identifier
 import net.minecraft.util.context.ContextKey
 import net.minecraft.world.level.LightLayer
@@ -13,17 +22,16 @@ import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.RenderShape
 import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.phys.AABB
-import net.minecraft.world.phys.Vec3
 import net.neoforged.api.distmarker.Dist
 import net.neoforged.bus.api.SubscribeEvent
 import net.neoforged.fml.common.EventBusSubscriber
 import net.neoforged.neoforge.client.event.ClientTickEvent
 import net.neoforged.neoforge.client.event.ExtractLevelRenderStateEvent
 import net.neoforged.neoforge.client.event.SubmitCustomGeometryEvent
-import kotlin.math.floor
 import kotlin.math.roundToInt
 
-/** A detached moving-block render state for the lifted terrain, using the vanilla feature renderer. */
+/** Cache the detached terrain's visible surfaces once. A change in lift
+ * height only changes the translation of each visible section. */
 @EventBusSubscriber(modid = "axiombreaker", value = [Dist.CLIENT])
 internal object LiftRenderer {
     private val air = Blocks.AIR.defaultBlockState()
@@ -40,11 +48,13 @@ internal object LiftRenderer {
         private val sz = box.maxZ.roundToInt() - z0 + 1
         private val strideY = sx * sz
         private val states = arrayOfNulls<BlockState>(strideY * sy)
+        // Zero is an opening, one is opaque rock, two is water. Interior
+        // tests only need these bytes, even for a 65³ block selection.
+        private val cover = ByteArray(states.size)
         private val ordinal = IntArray(states.size)
         private val order = IntArray(blocks.size)
         private val offsets = Direction.entries.map { it.stepX + it.stepY * strideY + it.stepZ * sx }.toIntArray()
-        val masks = ByteArray(states.size)
-        val surface = IntOpenHashSet()
+        val sections = Long2ObjectLinkedOpenHashMap<Section>()
         var consumed = 0
             private set
 
@@ -53,6 +63,11 @@ internal object LiftRenderer {
                 val p = points[i]
                 val index = index(p.x, p.y, p.z)
                 states[index] = blocks[i]
+                cover[index] = when {
+                    blocks[i].isSolidRender -> 1
+                    !blocks[i].fluidState.isEmpty -> 2
+                    else -> 0
+                }
                 ordinal[index] = i + 1
                 order[i] = index
             }
@@ -73,33 +88,46 @@ internal object LiftRenderer {
             return state(index(x, y, z), prefix)
         }
 
+        private fun exposed(index: Int): Boolean {
+            val block = states[index] ?: return false
+            if (block.renderShape == RenderShape.MODEL && !block.isSolidRender) return true
+            if (cover[index].toInt() == 0) return false
+            if (block.isSolidRender) {
+                for (offset in offsets) if (cover[index + offset].toInt() != 1) return true
+            } else for (offset in offsets) if (cover[index + offset].toInt() == 0) return true
+            return false
+        }
+
         private fun update(index: Int) {
-            val block = state(index, consumed)
-            var mask = 0
-            if (block.renderShape == RenderShape.MODEL) {
-                if (!block.isSolidRender) mask = -1
-                else for (i in offsets.indices) {
-                    if (!state(index + offsets[i], consumed).isSolidRender) mask = mask or (1 shl i)
-                }
+            // Consuming cells can only expose more of the surviving shell.
+            // Never allocate entries or positions for an enclosed voxel.
+            if (!exposed(index)) return
+            val p = position(index)
+            val section = sections.getOrPut(SectionPos.asLong(p)) {
+                Section(BlockPos(p.x and -16, p.y and -16, p.z and -16))
             }
-            masks[index] = mask.toByte()
-            if (mask == 0) surface.remove(index) else surface.add(index)
+            section.surface.add(index)
+            section.mesh = null
         }
 
         fun consume(from: Int, to: Int) {
             require(from == consumed && to in from..order.size)
             consumed = to
+            for (i in from until to) cover[order[i]] = 0
             for (i in from until to) {
                 val index = order[i]
-                surface.remove(index)
-                masks[index] = 0
-            }
-            for (i in from until to) {
-                val index = order[i]
+                val p = position(index)
+                sections.get(SectionPos.asLong(p))?.surface?.remove(index)
                 for (offset in offsets) {
                     val near = index + offset
                     if (ordinal[near] > consumed) update(near)
                 }
+                // Water heights and model ambient occlusion can sample diagonal
+                // neighbours. Invalidate adjacent section meshes at seams too.
+                for (x in ((p.x - 1) shr 4)..((p.x + 1) shr 4))
+                    for (y in ((p.y - 1) shr 4)..((p.y + 1) shr 4))
+                        for (z in ((p.z - 1) shr 4)..((p.z + 1) shr 4))
+                            sections.get(SectionPos.asLong(x, y, z))?.mesh = null
             }
         }
     }
@@ -110,31 +138,115 @@ internal object LiftRenderer {
         val height: () -> Double
     )
 
-    private fun visible(pos: BlockPos, mask: Int, eye: Vec3): Boolean {
-        fun open(face: Direction) = mask and (1 shl face.ordinal) != 0
-        return mask == -1 ||
-            eye.x <= pos.x && open(Direction.WEST) || eye.x >= pos.x + 1 && open(Direction.EAST) ||
-            eye.y <= pos.y && open(Direction.DOWN) || eye.y >= pos.y + 1 && open(Direction.UP) ||
-            eye.z <= pos.z && open(Direction.NORTH) || eye.z >= pos.z + 1 && open(Direction.SOUTH)
-    }
     private class LiftBlock(
-        val original: BlockPos,
         private val terrain: Terrain,
         private val prefix: Int,
-        private val liftY: Int,
     ) : MovingBlockRenderState() {
-        // The actual light engine still contains the uncut terrain. Keep
-        // newly exposed surfaces lit by the field instead of sampling stone.
         override fun getBrightness(layer: LightLayer, pos: BlockPos): Int {
             val value = lightEngine.getLayerListener(layer).getLightValue(pos)
             return if (layer == LightLayer.BLOCK) maxOf(value, 11) else value
         }
 
         override fun getBlockState(pos: BlockPos): BlockState =
-            terrain.state(pos.x, pos.y - liftY, pos.z, prefix)
+            terrain.state(pos.x, pos.y, pos.z, prefix)
     }
 
-    private class Frame(val height: Double, val blocks: List<LiftBlock>)
+    /** Packed, immutable cached geometry. Coordinates are section local;
+     * the camera-relative translation is the only per-frame transform. */
+    private class Vertices : VertexConsumer {
+        private val values = IntArrayList()
+        private var size = 0
+        override fun addVertex(x: Float, y: Float, z: Float): VertexConsumer {
+            size = values.size
+            values.add(x.toRawBits()); values.add(y.toRawBits()); values.add(z.toRawBits())
+            repeat(8) { values.add(0) }
+            return this
+        }
+        override fun setColor(r: Int, g: Int, b: Int, a: Int) =
+            setColor((a shl 24) or (r shl 16) or (g shl 8) or b)
+        override fun setColor(color: Int): VertexConsumer { values.set(size + 3, color); return this }
+        override fun setUv(u: Float, v: Float): VertexConsumer {
+            values.set(size + 4, u.toRawBits()); values.set(size + 5, v.toRawBits()); return this
+        }
+        override fun setUv1(u: Int, v: Int): VertexConsumer {
+            values.set(size + 6, u or (v shl 16)); return this
+        }
+        override fun setUv2(u: Int, v: Int): VertexConsumer {
+            values.set(size + 7, u or (v shl 16)); return this
+        }
+        override fun setUv3(u: Float, v: Float): VertexConsumer = this
+        override fun setNormal(x: Float, y: Float, z: Float): VertexConsumer {
+            values.set(size + 8, x.toRawBits()); values.set(size + 9, y.toRawBits())
+            values.set(size + 10, z.toRawBits()); return this
+        }
+        override fun setLineWidth(width: Float): VertexConsumer = this
+        override fun addVertex(x: Float, y: Float, z: Float, color: Int, u: Float, v: Float,
+                               overlayCoords: Int, lightCoords: Int, nx: Float, ny: Float, nz: Float) {
+            values.add(x.toRawBits()); values.add(y.toRawBits()); values.add(z.toRawBits())
+            values.add(color); values.add(u.toRawBits()); values.add(v.toRawBits())
+            values.add(overlayCoords); values.add(lightCoords)
+            values.add(nx.toRawBits()); values.add(ny.toRawBits()); values.add(nz.toRawBits())
+        }
+        fun packed() = values.toIntArray()
+    }
+
+    private class Section(val origin: BlockPos) {
+        val surface = IntOpenHashSet()
+        var mesh: List<Mesh>? = null
+    }
+    private class Mesh(val layer: ChunkSectionLayer, val vertices: IntArray) {
+        fun submit(pose: PoseStack.Pose, buffer: VertexConsumer) {
+            var i = 0
+            val matrix = pose.pose()
+            val vector = org.joml.Vector3f()
+            while (i < vertices.size) {
+                matrix.transformPosition(Float.fromBits(vertices[i]), Float.fromBits(vertices[i + 1]),
+                    Float.fromBits(vertices[i + 2]), vector)
+                buffer.addVertex(vector.x, vector.y, vector.z, vertices[i + 3],
+                    Float.fromBits(vertices[i + 4]), Float.fromBits(vertices[i + 5]),
+                    vertices[i + 6], vertices[i + 7], Float.fromBits(vertices[i + 8]),
+                    Float.fromBits(vertices[i + 9]), Float.fromBits(vertices[i + 10]))
+                i += 11
+            }
+        }
+    }
+    private class Frame(val height: Double, val origin: BlockPos, val meshes: List<Mesh>)
+
+    private fun mesh(level: ClientLevel, terrain: Terrain, section: Section): List<Mesh> {
+        val mc = Minecraft.getInstance()
+        val manager = mc.modelManager
+        val renderer = ModelBlockRenderer(mc.options.ambientOcclusion().get(), true, mc.blockColors)
+        val fluids = FluidRenderer(manager.fluidStateModelSet)
+        val layers = ChunkSectionLayer.entries.associateWith { Vertices() }
+        val block = LiftBlock(terrain, terrain.consumed).apply {
+            cardinalLighting = level.cardinalLighting()
+            lightEngine = level.lightEngine
+        }
+        val iterator = section.surface.iterator()
+        while (iterator.hasNext()) {
+            val index = iterator.nextInt()
+            val pos = terrain.position(index)
+            val state = terrain.state(index, terrain.consumed)
+            block.blockPos = pos
+            block.randomSeedPos = pos
+            block.blockState = state
+            block.biome = level.getBiome(pos)
+            if (state.renderShape == RenderShape.MODEL) {
+                val opaque = ModelBlockRenderer.forceOpaque(mc.options.cutoutLeaves().get(), state)
+                renderer.tesselateBlock({ x, y, z, quad, instance ->
+                    val layer = if (opaque) ChunkSectionLayer.SOLID else quad.materialInfo().layer()
+                    layers.getValue(layer).putBlockBakedQuad(x, y, z, quad, instance)
+                }, (pos.x and 15).toFloat(), (pos.y and 15).toFloat(), (pos.z and 15).toFloat(),
+                    block, pos, state, manager.blockStateModelSet.get(state), state.getSeed(pos))
+            }
+            if (!state.fluidState.isEmpty)
+                fluids.tesselate(block, pos, { layers.getValue(it) }, state, state.fluidState)
+        }
+        return layers.mapNotNull { (layer, buffer) ->
+            buffer.packed().takeIf { it.isNotEmpty() }?.let { Mesh(layer, it) }
+        }
+    }
+
     private val lifts = LinkedHashMap<Long, Lift>()
 
     fun show(id: Long, level: ClientLevel, box: AABB, points: List<BlockPos>, blocks: Array<BlockState>, height: () -> Double) {
@@ -169,28 +281,14 @@ internal object LiftRenderer {
             if (lift.level !== event.level) continue
             val height = lift.height()
             if (!height.isFinite() || height < 0) continue
-            val step = floor(height).toInt()
-            val eye = event.renderState.cameraRenderState.pos.add(.0, -height, .0)
             val terrain = lift.terrain
-            val prefix = terrain.consumed
-            val blocks = ArrayList<LiftBlock>(terrain.surface.size)
-            val iterator = terrain.surface.iterator()
-            while (iterator.hasNext()) {
-                val index = iterator.nextInt()
-                val pos = terrain.position(index)
-                if (!visible(pos, terrain.masks[index].toInt(), eye)) continue
-                if (!event.frustum.isVisible(AABB(pos).move(0.0, height, 0.0))) continue
-                val dest = pos.offset(0, step, 0)
-                blocks += LiftBlock(pos, terrain, prefix, step).apply {
-                    randomSeedPos = pos
-                    blockPos = dest
-                    blockState = terrain.state(index, prefix)
-                    biome = event.level.getBiome(pos)
-                    cardinalLighting = event.level.cardinalLighting()
-                    lightEngine = event.level.lightEngine
-                }
+            for (section in terrain.sections.values) {
+                if (section.surface.isEmpty()) continue
+                val origin = section.origin
+                if (!event.frustum.isVisible(AABB.encapsulatingFullBlocks(origin, origin.offset(15, 15, 15)).move(0.0, height, 0.0))) continue
+                val meshes = section.mesh ?: mesh(event.level, terrain, section).also { section.mesh = it }
+                if (meshes.isNotEmpty()) frames += Frame(height, origin, meshes)
             }
-            if (blocks.isNotEmpty()) frames += Frame(height, blocks)
         }
         event.renderState.setRenderData(key, frames)
     }
@@ -202,15 +300,19 @@ internal object LiftRenderer {
         val camera = state.cameraRenderState.pos
         val poses = event.poseStack
         for (frame in frames) {
-            for (block in frame.blocks) {
-                val pos = block.original
-                poses.pushPose()
-                try {
-                    poses.translate(pos.x - camera.x, pos.y + frame.height - camera.y, pos.z - camera.z)
-                    event.submitNodeCollector.submitMovingBlock(poses, block, 0)
-                } finally {
-                    poses.popPose()
+            poses.pushPose()
+            try {
+                poses.translate(frame.origin.x - camera.x, frame.origin.y + frame.height - camera.y, frame.origin.z - camera.z)
+                for (mesh in frame.meshes) {
+                    val type = when (mesh.layer) {
+                        ChunkSectionLayer.SOLID -> RenderTypes.solidMovingBlock()
+                        ChunkSectionLayer.CUTOUT -> RenderTypes.cutoutMovingBlock()
+                        ChunkSectionLayer.TRANSLUCENT -> RenderTypes.translucentMovingBlock()
+                    }
+                    event.submitNodeCollector.submitCustomGeometry(poses, type) { pose, buffer -> mesh.submit(pose, buffer) }
                 }
+            } finally {
+                poses.popPose()
             }
         }
     }

@@ -72,15 +72,21 @@ vec4 graspCore(vec2 q, vec2 uv, vec2 size, float time, float charge) {
     float lens = exp(-9.0 * rim);
     vec3 scene = dispersed(uv, (n + vec2(-n.y, n.x) * 0.44) * (0.026 * lens * size.y) / size);
     float core = 1.0 - smoothstep(h - 0.015, h + 0.007, r);
-    float halo = exp(-5.6 * max(0.0, r - h));
+    float halo = exp(-4.4 * max(0.0, r - h));
+    float corona = exp(-5.8 * abs(r - .39 - .055 * wave));
+    float filament = pow(.5 + .5 * sin(29.0 * a + 21.0 * r - time * .35 + wave * 2.8), 9.0);
+    float shell = exp(-70.0 * abs(r - .47 - .019 * sin(a * 13.0 - time * .43)));
     float interference = 0.5 + 0.5 * sin(92.0 * r + wave * 1.6 + 1.3 * time);
     float ray = exp(-abs(q.y) * 148.0) * (1.0 - r) + exp(-abs(q.x) * 240.0) * max(0.0, 0.65 - r);
     float rays = pow(abs(cos(8.0 * a + 0.06 * time)), 24.0) * exp(-7.2 * rim);
     vec3 col = scene * (1.0 - 0.85 * halo);
     col += vec3(0.013, 0.27, 0.98) * halo * (1.15 + 1.28 * charge);
     col += vec3(0.43, 0.88, 1.0) * (lens * (0.56 + 0.34 * interference) + 0.82 * rays + 2.2 * ray);
+    col += vec3(.08, .51, 1.0) * corona * (.24 + 1.26 * filament) * (.42 + .58 * charge);
+    col += vec3(.64, .97, 1.0) * shell * (.26 + .68 * filament);
     col += vec3(1.0, 0.69, 0.24) * exp(-98.0 * abs(r - h - 0.026)) * (0.34 + 0.3 * wave);
-    return vec4(mix(col, vec3(1.0), core), pane.y * (1.0 - smoothstep(0.56, 1.0, r)));
+    float opacity = max(core, max(.68 * halo, shell * .65 + corona * filament * .35));
+    return vec4(mix(col, vec3(1.0), core), pane.y * opacity * (1.0 - smoothstep(0.56, 1.0, r)));
 }
 
 vec4 graspWave(vec2 q, vec2 uv, vec2 size, float age, float force) {
@@ -258,33 +264,27 @@ vec4 graspConvergence(vec2 uv, vec2 size) {
     return vec4(col, pane.y * k);
 }
 
-// A fading incandescent glaze follows visible rock as the crater opens.
-// Reconstructed surface distance makes hills and surviving objects occlude it.
-vec4 graspAfterheat(vec2 uv, vec2 size) {
+// These quads cover only faces opened by a committed excavation batch.
+// Continuing excavation removes stale walls from the depth buffer.
+vec4 graspAfterheat(vec2 uv) {
     float z = texture(SceneDepth, uv).r;
-    if (z < .000001) discard;
-    float depth = pane.w * viewPoint.z / z;
-    vec2 delta = ((uv * 2.0 - 1.0) * depth - viewPoint.xy * pane.w)
-        * vec2(size.x / size.y, 1.0) / max(.01, pane.z);
-    float dist = length(vec3(delta, depth - pane.w));
-    float radius = axis.y;
-    float r = dist / max(radius, 1.0);
-    if (r > 1.11) discard;
-    float rim = exp(-26.0 * abs(r - .99));
-    float basin = 1.0 - smoothstep(.36, .98, r);
-    float band = sin(dist * 1.33 + .52 * sin(dist * 4.8) - axis.x * 1.18);
-    float cracks = pow(max(.0, band), 23.0);
-    float flow = (.06 + .19 * cracks) * basin + .37 * rim;
+    if (z < .000001 || abs(z * 1.00010 - gl_FragCoord.z) > z * .00035) discard;
+    float age = axis.x;
+    float fade = smoothstep(3.0, 15.0, age) * (1.0 - smoothstep(76.0, 186.0, age));
+    float rock = graspNoise(vec3(material * .32, 7.4));
+    float band = graspNoise(vec3(material * 1.17 + rock * 2.4, 4.7));
+    float seams = 1.0 - smoothstep(.012, .064, abs(band - .52));
+    float glow = (.34 + .58 * rock + .42 * seams) * (.9 + .1 * sin(age * .17 + rock * 16.0));
     vec3 scene = texture(SceneColor, uv).rgb;
-    vec3 hot = scene * (.52 + .45 * rim) + vec3(1.0,.20,.025) * flow * 2.2;
-    hot += vec3(1.0,.76,.26) * pow(rim, 4.0) * .64;
-    return vec4(hot, pane.y * .86 * (1.0 - smoothstep(1.0, 1.11, r)));
+    vec3 hot = scene * .58 + vec3(1.0,.15,.012) * glow;
+    hot += vec3(1.0,.65,.17) * seams * rock * .75;
+    return vec4(hot, pane.y * fade * .88);
 }
 
 vec4 grasp(vec2 uv, vec2 size) {
     if (pane.x == 22.0) return graspSever(uv, size);
     if (pane.x == 23.0) return graspConvergence(uv, size);
-    if (pane.x == 24.0) return graspAfterheat(uv, size);
+    if (pane.x == 24.0) return graspAfterheat(uv);
     if (pane.x == 16.0) return graspSun(material, axis.x, axis.y);
     if (pane.x == 21.0) return graspShear(material, uv, size);
     if (pane.x >= 19.0) return graspLight(uv, size, pane.x == 19.0);

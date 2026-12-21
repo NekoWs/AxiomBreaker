@@ -13,6 +13,7 @@ import net.minecraft.sounds.SoundSource
 import net.minecraft.util.Util
 import net.minecraft.world.phys.AABB
 import net.minecraft.world.level.block.Blocks
+import net.minecraft.world.level.chunk.LevelChunk
 import net.minecraft.world.phys.HitResult
 import net.minecraft.world.phys.Vec3
 import net.neoforged.api.distmarker.Dist
@@ -44,6 +45,9 @@ internal object GraspClient {
     private var kick: Kick? = null
     private var lastFlash = -1000L
     fun bound(owner: UUID) = fields.containsKey(owner)
+    // Scope bulk terrain invalidation to an active lift or its handoff.
+    var bulkUpdates = false
+        private set
     fun released(owner: UUID) = fields[owner]?.freeze()
 
     private fun play(origin: Vec3, duration: Int, draw: ProceduralFrameDraw): ProceduralPlayback? {
@@ -117,8 +121,17 @@ internal object GraspClient {
         private val extents = Extents(signal.anchor, order)
         private val originalBounds = extents.advance(order, 0)
         val clearance = (Grasp.DEPTH - extents.y.indexOfFirst { it > 0 }).coerceAtLeast(1).toDouble()
-        private val snapshot = if (!lifting && !charging) emptyArray() else
-            Array(order.size) { level.getBlockState(order[it]) }
+        private val snapshot = if (!lifting && !charging) emptyArray() else run {
+            var chunk: LevelChunk? = null
+            Array(order.size) {
+                val p = order[it]
+                val x = p.x shr 4
+                val z = p.z shr 4
+                if (chunk?.pos?.x != x || chunk?.pos?.z != z)
+                    chunk = level.chunkSource.getChunkNow(x, z)
+                chunk?.getBlockState(p) ?: Blocks.AIR.defaultBlockState()
+            }
+        }
         private val high = if (lifting) order.maxByOrNull { it.y } else null
         val severAge get() = if (severed < 0L) -1.0 else (Util.getMillis() - severed) * .001
         private var armed = true
@@ -286,6 +299,7 @@ internal object GraspClient {
     fun receive(signal: GraspSignal) {
         val level = mc.level ?: return
         if (world !== level) reset(level)
+        if (signal.positions.size >= 4096) bulkUpdates = true
         finishing.removeIf { field ->
             if (field.signal.owner != signal.owner) false else { field.finish(); true }
         }
@@ -318,7 +332,7 @@ internal object GraspClient {
         }
         var onset = -1L
         var flash = local && !mc.options.hideLightningFlash().get()
-        play(shot.end, if (shot.impact) 192 else 106) { frame ->
+        play(shot.end, 106) { frame ->
             val now = Util.getMillis()
             if (onset < 0) {
                 onset = now
@@ -366,6 +380,7 @@ internal object GraspClient {
         hover = null
         fields.values.forEach { it.stop(null) }
         fields.clear()
+        bulkUpdates = false
         finishing.forEach { it.finish() }
         finishing.clear()
         blasts.clear()
@@ -382,6 +397,8 @@ internal object GraspClient {
         if (level == null) return
         if ((kick?.age ?: .0) > 1.2) kick = null
         finishing.removeIf { if (it.ready()) { it.finish(); true } else false }
+        bulkUpdates = finishing.any { it.order.size >= 4096 } ||
+            fields.values.any { (it.lifting || it.charging) && it.order.size >= 4096 }
         blasts.removeIf { (at, shot) ->
             if (at > level.gameTime) false else {
                 sound(Voices.graspBlast.get(), shot.end, 1f, (1.02 - .12 * Grasp.power(shot.amount)).toFloat())
@@ -395,7 +412,7 @@ internal object GraspClient {
             if (hover?.active != true) {
                 val origin = player.eyePosition
                 hover = play(origin, Grasp.HOLD) { frame ->
-                    val hit = Grasp.ray(player, Grasp.RANGE)
+                    val hit = Grasp.ray(player, Grasp.RANGE, water = true)
                     if (hit.type == HitResult.Type.BLOCK) GraspArt(frame, origin).selection(hit.blockPos, GraspInput.radius)
                 }
             }

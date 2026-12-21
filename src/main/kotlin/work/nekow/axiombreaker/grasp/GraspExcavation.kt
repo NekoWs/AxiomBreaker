@@ -91,7 +91,7 @@ internal object GraspExcavation {
                     if (state.isAir) continue
                     pos.set(x, y, z)
                     if (!original(pos) || !level.isInWorldBounds(pos) || data?.marked(pos) == true ||
-                        !GraspTerrain.movable(player, pos, state)) continue
+                        !GraspTerrain.excavatable(player, pos, state)) continue
                     cells[pos.immutable()] = state
                 }
             }

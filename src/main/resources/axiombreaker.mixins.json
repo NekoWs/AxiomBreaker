@@ -3,5 +3,5 @@
   "minVersion": "0.8",
   "package": "work.nekow.axiombreaker.mixin",
   "mixins": ["WitherBar", "GraspChanges", "GraspGravity"],
-  "client": ["DrownedDeath", "SpiritPose", "RiftSection", "RiftArrival", "RiftSkylight"]
+  "client": ["DrownedDeath", "SpiritPose", "RiftSection", "RiftArrival", "RiftSkylight", "GraspSections"]
 }

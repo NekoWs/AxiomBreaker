@@ -11,6 +11,7 @@ import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.block.state.properties.BlockStateProperties
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf
+import net.minecraft.world.level.material.Fluids
 import net.minecraft.world.phys.BlockHitResult
 import net.minecraft.world.phys.Vec3
 import work.nekow.axiombreaker.rift.RiftSight
@@ -54,6 +55,8 @@ internal object Grasp {
 
     fun center(anchor: BlockPos): Vec3 = Vec3.atCenterOf(anchor)
 
+    fun hasWater(state: BlockState) = Fluids.WATER.isSame(state.fluidState.type)
+
     // Grass can spread onto dirt exposed by a partial conversion. A direct
     // soil transition keeps its binding, a removal to air always severs it.
     private val amounts = listOf(BlockStateProperties.LAYERS, BlockStateProperties.CANDLES,
@@ -64,7 +67,14 @@ internal object Grasp {
         if (a === b) return true
         fun soil(s: BlockState) = s.block === Blocks.DIRT || s.block === Blocks.GRASS_BLOCK ||
             s.block === Blocks.MYCELIUM
-        if (a.block !== b.block) return soil(a) && soil(b)
+        if (a.block !== b.block) {
+            // A current becomes a bubble column and kelp changes its tip as
+            // it grows. The original water is still present in these cells.
+            fun water(s: BlockState) = s.block === Blocks.WATER || s.block === Blocks.BUBBLE_COLUMN ||
+                s.block === Blocks.KELP || s.block === Blocks.KELP_PLANT
+            return soil(a) && soil(b) || water(a) && water(b)
+        }
+        if (hasWater(a) != hasWater(b)) return false
         // A second slab or another layer is new matter, even though the
         // block ID did not change. Leaf distance and stair shape are not.
         val slab = BlockStateProperties.SLAB_TYPE
@@ -129,10 +139,12 @@ internal object Grasp {
             val probe = object : LevelReader by level {
                 override fun getBlockState(pos: BlockPos) =
                     if (pos == absent) Blocks.AIR.defaultBlockState() else level.getBlockState(pos)
+                override fun getFluidState(pos: BlockPos) = getBlockState(pos).fluidState
                 override fun isEmptyBlock(pos: BlockPos) = pos == absent || level.isEmptyBlock(pos)
             }
             for ((p, state) in cells) {
-                if (state.isSolidRender || mate(p, state)?.y?.let { it < p.y } == true) continue
+                if (state.isSolidRender || state.block === Blocks.WATER ||
+                    mate(p, state)?.y?.let { it < p.y } == true) continue
                 for (face in Direction.entries) {
                     absent = p.relative(face)
                     if (absent !in cells || absent == mate(p, state)) continue
@@ -185,11 +197,14 @@ internal object Grasp {
     /** Check each visited chunk before asking vanilla for its hit shape. A
      * crosshair beyond the sent world never loads terrain. Charged shots see
      * through the remaining marked blocks, including at partial charge. */
-    fun ray(player: Player, range: Double, skip: Set<BlockPos> = emptySet()): BlockHitResult {
+    fun ray(player: Player, range: Double, skip: Set<BlockPos> = emptySet(), water: Boolean = false): BlockHitResult {
         val level = player.level()
         val from = player.eyePosition
         val end = from.add(player.lookAngle.scale(range))
         val ctx = ClipContext(from, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player)
+        // From shore grab the surface, even when the bottom is out of range.
+        // Underwater keep aiming through the water surrounding the camera.
+        val surface = water && !player.isUnderWater
         fun miss(point: Vec3) = BlockHitResult.miss(point, Direction.UP, BlockPos.containing(point))
         return BlockGetter.traverseBlocks(from, end, ctx, { context, pos ->
             when {
@@ -200,7 +215,11 @@ internal object Grasp {
                 else -> {
                     val state = level.getBlockState(pos)
                     if (state.isAir) null
-                    else context.getBlockShape(state, level, pos).clip(from, end, pos)
+                    else {
+                        val solid = context.getBlockShape(state, level, pos).clip(from, end, pos)
+                        if (surface && hasWater(state)) state.fluidState.getShape(level, pos).clip(from, end, pos) ?: solid
+                        else solid
+                    }
                 }
             }
         }, { miss(end) })

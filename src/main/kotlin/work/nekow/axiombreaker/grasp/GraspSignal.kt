@@ -79,6 +79,9 @@ internal data class GraspSignal(
             registry.playToClient(GraspShot.TYPE, GraspShot.codec) { packet, context ->
                 context.enqueueWork { GraspClient.fire(packet) }
             }
+            registry.playToClient(GraspHeat.TYPE, GraspHeat.codec) { packet, context ->
+                context.enqueueWork { GraspAfterheat.receive(packet) }
+            }
             registry.playToClient(GraspDenied.TYPE, GraspDenied.codec) { packet, context ->
                 context.enqueueWork { GraspClient.denied(packet.use) }
             }
