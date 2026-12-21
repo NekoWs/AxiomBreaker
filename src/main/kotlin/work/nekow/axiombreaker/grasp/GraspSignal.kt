@@ -16,7 +16,8 @@ import java.util.UUID
 internal data class GraspSignal(
     val owner: UUID, val phase: Phase, val anchor: BlockPos = BlockPos.ZERO,
     val lift: Int = 0, val total: Int = 0, val positions: LongArray = longArrayOf(),
-    val pitch: Float = 0f, val lever: Double = .0, val ticks: Int = 0, val focus: Vec3 = Vec3.ZERO
+    val pitch: Float = 0f, val lever: Double = .0, val ticks: Int = 0, val focus: Vec3 = Vec3.ZERO,
+    val target: Int = positions.size
 ) : CustomPacketPayload {
     enum class Phase { LIFT, LAND, MARK, CHARGE, CLEAR }
     override fun type() = TYPE
@@ -47,6 +48,7 @@ internal data class GraspSignal(
                 if (packet.phase == Phase.CHARGE) {
                     buf.writeVarInt(packet.ticks)
                     Vec3.STREAM_CODEC.encode(buf, packet.focus)
+                    buf.writeVarInt(packet.target)
                 }
             }
 
@@ -68,7 +70,8 @@ internal data class GraspSignal(
                     if (phase == Phase.LIFT) buf.readFloat() else 0f,
                     if (phase == Phase.LIFT) buf.readDouble() else .0,
                     if (phase == Phase.CHARGE) buf.readVarInt() else 0,
-                    if (phase == Phase.CHARGE) Vec3.STREAM_CODEC.decode(buf) else Vec3.ZERO)
+                    if (phase == Phase.CHARGE) Vec3.STREAM_CODEC.decode(buf) else Vec3.ZERO,
+                    if (phase == Phase.CHARGE) buf.readVarInt().also { require(it in 1..count) } else count)
             }
         }
 
@@ -85,11 +88,14 @@ internal data class GraspSignal(
             registry.playToClient(GraspDenied.TYPE, GraspDenied.codec) { packet, context ->
                 context.enqueueWork { GraspClient.denied(packet.use) }
             }
+            registry.playToClient(GraspReady.TYPE, GraspReady.codec) { packet, context ->
+                context.enqueueWork { GraspClient.ready(packet) }
+            }
             registry.playToServer(GraspControl.TYPE, GraspControl.codec) { packet, context ->
                 context.enqueueWork { GraspStaff.control(context.player() as ServerPlayer, packet) }
             }
             registry.playToServer(GraspScale.TYPE, GraspScale.codec) { packet, context ->
-                context.enqueueWork { GraspStaff.scale(context.player() as ServerPlayer, packet.radius) }
+                context.enqueueWork { GraspStaff.scale(context.player() as ServerPlayer, packet.radius, packet.share) }
             }
         }
     }
@@ -97,11 +103,21 @@ internal data class GraspSignal(
 
 private fun id(path: String) = Identifier.fromNamespaceAndPath("axiombreaker", path)
 
-internal data class GraspScale(val radius: Int) : CustomPacketPayload {
+internal data class GraspScale(val radius: Int, val share: Int = 100) : CustomPacketPayload {
     override fun type() = TYPE
     companion object {
         val TYPE = CustomPacketPayload.Type<GraspScale>(id("grasp_scale"))
-        val codec = StreamCodec.composite(ByteBufCodecs.VAR_INT, GraspScale::radius, ::GraspScale)
+        val codec = StreamCodec.composite(ByteBufCodecs.VAR_INT, GraspScale::radius,
+            ByteBufCodecs.VAR_INT, GraspScale::share, ::GraspScale)
+    }
+}
+
+internal data class GraspReady(val owner: UUID, val use: Int) : CustomPacketPayload {
+    override fun type() = TYPE
+    companion object {
+        val TYPE = CustomPacketPayload.Type<GraspReady>(id("grasp_ready"))
+        val codec = StreamCodec.composite(net.minecraft.core.UUIDUtil.STREAM_CODEC, GraspReady::owner,
+            ByteBufCodecs.VAR_INT, GraspReady::use, ::GraspReady)
     }
 }
 

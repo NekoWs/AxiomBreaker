@@ -19,8 +19,9 @@ import java.util.function.Supplier
  * mark can never restore a block, even after a crash or an external edit. */
 internal class GraspMark(
     val anchor: BlockPos, val lift: Int, val total: Int, val cells: MutableMap<BlockPos, BlockState>,
-    val radius: Int = 4
+    val radius: Int = 4, val edge: Int = radius * 2 + 1
 ) {
+    val clearance = (anchor.y + 1 - (cells.keys.minOfOrNull { it.y } ?: anchor.y)).coerceAtLeast(1)
     fun prune(level: ServerLevel, removed: (BlockPos) -> Unit = {}): Boolean {
         var updated = false
         val pruned = cells.entries.removeIf { entry ->
@@ -87,8 +88,9 @@ internal class GraspMark(
                 Codec.intRange(1, Grasp.RISE).fieldOf("lift").forGetter(GraspMark::lift),
                 Codec.intRange(1, Grasp.CAPACITY).fieldOf("total").forGetter(GraspMark::total),
                 Codec.intRange(1, Grasp.RADIUS).fieldOf("radius").forGetter(GraspMark::radius),
+                Codec.intRange(0, Grasp.DEPTH).optionalFieldOf("edge", 0).forGetter(GraspMark::edge),
                 volume.fieldOf("volume").forGetter(::pack)
-            ).apply(b) { anchor, lift, total, radius, v ->
+            ).apply(b) { anchor, lift, total, radius, edge, v ->
                 val cells = linkedMapOf<BlockPos, BlockState>()
                 for (i in 0 until minOf(v.offsets.size - 1, total * 2) step 2) {
                     val index = v.offsets[i]
@@ -98,7 +100,9 @@ internal class GraspMark(
                     if (!state.isAir && !state.hasBlockEntity() && kotlin.math.abs(pos.x - anchor.x) <= radius &&
                         kotlin.math.abs(pos.z - anchor.z) <= radius) cells[pos] = state
                 }
-                GraspMark(anchor, lift, total, cells, radius)
+                val side = if (edge == radius * 2 && cells.keys.all {
+                        it.x < anchor.x + radius && it.z < anchor.z + radius }) edge else radius * 2 + 1
+                GraspMark(anchor, lift, total, cells, radius, side)
             }
         }
         val codec: Codec<GraspMark> = Codec.withAlternative(compact, legacy)

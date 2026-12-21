@@ -8,15 +8,17 @@ import work.nekow.axiombreaker.rift.noise
 import work.nekow.particledrawing.api.procedural.*
 import kotlin.math.*
 
-/** The beam and the blast have different axes. The first follows the real
+/** The projectile and the blast have different axes. The first follows the real
  * core-to-hit vector. The latter expands around the hit in the world's frame. */
 internal class GraspBlast(frame: ProceduralFrame, private val shot: GraspShot) : GraspBrush(frame, shot.end) {
     private val end = shot.end
     private val power = Grasp.power(shot.amount)
     private val radius = Grasp.blastRadius(shot.amount)
     private val scale = radius / 25.0
-    private val age = t - 4.7
-    private val normal = end.subtract(shot.core).normalize()
+    private val arrival = Grasp.flight(shot.core, end).toDouble()
+    private val contact = t - arrival
+    private val age = contact - Grasp.IMPLODE
+    private val normal = end.subtract(shot.core).normalize().let { if (it.lengthSqr() < 1e-8) Y else it }
     private val x = normal.cross(if (abs(normal.y) > .98) X else Y).normalize()
     private val y = x.cross(normal)
     private val settings = Minecraft.getInstance().options
@@ -24,35 +26,18 @@ internal class GraspBlast(frame: ProceduralFrame, private val shot: GraspShot) :
     private val light = if (settings.hideLightningFlash().get()) .42 else 1.0
 
     fun draw(seconds: Double) {
-        if (age in .0..30.0 && effects > .0)
+        if (t >= 2.0 && contact < 6.0) wake()
+        if (t < arrival) {
+            projectile()
+            return
+        }
+        if (age < 0) {
+            enclosure(seconds)
+            return
+        }
+        if (age <= 30 && effects > .0)
             GlassOptics.grasp(19, end, Vec3.ZERO, Vec3.ZERO, age, power, effects * (.52 + .48 * light))
-        if (t < 2.4) {
-            val collapse = ease(t / 2.4)
-            val span = min(5.5 + 36.0 * power, max(3.0, camera.distanceTo(shot.core) * .36))
-            billboard(14, shot.core, span * 2.04 * (1 - .94 * collapse), t, power, 1 - collapse * .36)
-        }
-        if (t in 2.4..13.0) {
-            val u = (t - 2.4) / 10.6
-            val span = min(5.5 + 36.0 * power, max(3.0, camera.distanceTo(shot.core) * .36))
-            frame.layer("release", glow, ProceduralPriority.OUTLINE) { c ->
-                val (right, up) = basis(shot.core)
-                val rim = span * (.22 + .94 * ease(u))
-                val fade = (1 - u).pow(2.0)
-                c.ring(shot.core, right, up, rim, span * .046 * fade, BLUE, .81 * fade, steps = 80)
-                c.ring(shot.core, right, up, rim, span * .009 * fade, ICE, fade, steps = 80)
-                c.star(shot.core, span * .18 * fade, CYAN, fade, 2.9)
-            }
-        }
-        if (t in 2.4..18.0) {
-            frame.layer("channel", alpha, ProceduralPriority.OUTLINE) { beam(it, false) }
-            frame.layer("corona", glow, ProceduralPriority.OUTLINE) { beam(it, true) }
-        }
-        if (age < .0) return
         if (age >= 101.0) return
-        val phase = (seconds - .235) / .24
-        if (phase in .0..1.0 && light == 1.0 && effects > .0)
-            GlassOptics.grasp(17, end, Vec3.ZERO, Vec3.ZERO, phase, power,
-                (1 - ease((phase - .28) / .72)) * .94 * effects)
         if (age < 41) frame.layer("fronts", glow, ProceduralPriority.OUTLINE) { fronts(it) }
         if (age < 35) sun()
         if (age < 93) frame.layer("ejecta", glow, ProceduralPriority.DETAIL) { ejecta(it) }
@@ -60,47 +45,133 @@ internal class GraspBlast(frame: ProceduralFrame, private val shot: GraspShot) :
         plume()
     }
 
-    private fun beam(c: ProceduralCanvas, lit: Boolean) {
-        val leading = ease((t - 2.4) / 2.3)
-        val back = ease((t - 4.7) / 5.2)
-        val a = shot.core.lerp(end, back)
-        val b = shot.core.lerp(end, leading)
-        val k = 1 - ease((t - 4.7) / 7.0)
-        val w = (.75 + 3.1 * power) * k
-        if (!lit) {
-            c.stroke(a, b, w * 2.25, 0x063db9, .86 * k)
-            c.stroke(a, b, w * 1.62, CYAN, .96 * k)
-            c.stroke(a, b, w, WHITE, k)
-            return
-        }
-        c.stroke(a, b, w * 6.9, BLUE, .21 * k)
-        c.stroke(a, b, w * 4.4, BLUE, .41 * k)
-        c.stroke(a, b, w * 2.1, ICE, .78 * k)
-        c.stroke(a, b, w * .73, WHITE, k)
-        c.star(a, (2.1 + 1.15 * power) * k, BLUE, k, 1.54)
-        c.star(b, (2.7 + 1.9 * power) * k, ICE, k, 1.96)
-        for (i in 0..5) {
-            val u = (t - i * .48) / 11.5
-            if (u !in .0..1.0) continue
-            val front = shot.core.lerp(end, min(leading, .013 + i * .13))
-            val radius = (.85 + (1 - (1 - u).pow(3)) * (6.6 - i * .47)) * scale
-            val tint = if (i % 3 == 1) GOLD else ICE
-            c.ring(front, x, y, radius, .44 * (1 - u), BLUE, .67 * (1 - u))
-            c.ring(front, x, y, radius, .13 * (1 - u), tint, 1 - u)
-        }
-        for (i in 1..if (crowded) 45 else 135) {
-            val seed = noise(i * 13)
-            val u = (noise(8 + i) + .055 * t * (1 + seed)) % 1
-            val theta = TAU * seed + t * .054
-            val r = scale * (1.0 + 2.8 * noise(i * 34) + .21 * t)
-            val offset = x.scale(cos(theta) * r).add(y.scale(sin(theta) * r))
-            val tip = a.lerp(b, u).add(offset)
-            val tail = a.lerp(b, max(.0, u - .03 - .16 * noise(i + 20))).add(offset.scale(.92))
-            c.stroke(tip, tail, .036 + .116 * seed, if (i % 3 == 0) PEARL else ICE,
-                sin(PI * u) * k, .0, .0)
+    private fun projectile() {
+        val launch = (t / 2.0).coerceIn(.0, 1.0)
+        val progress = ((t - 2.0) / max(1.0, arrival - 2.0)).coerceIn(.0, 1.0)
+        val position = shot.core.lerp(end, progress)
+        val body = Grasp.coreRadius(shot.amount, 1.0) * (1 + .55 * sin(PI * launch) - .29 * ease(progress * 5))
+        val visible = min(body, max(.4, camera.distanceTo(position) * .12))
+        val (right, up) = basis(position)
+        billboard(14, position, visible / .30, t, 1.0, light)
+        frame.layer("projectile", glow, ProceduralPriority.OUTLINE) { c ->
+            c.disc(position, right, up, visible * .61, WHITE, light, light * .86, 48)
+            c.star(position, visible * .24, ICE, light * .9, 2.2)
+            if (t < 2.0) {
+                val d = visible * (1 + launch * 3)
+                val fade = sin(PI * launch)
+                c.ring(position, x, y, d, visible * .18, WHITE, fade * light, steps = 96)
+                for (sign in signs) {
+                    val tip = position.add(normal.scale(sign * visible * (3.0 + 3.0 * launch)))
+                    c.stroke(position, tip, visible * .52, ICE, fade, .0, .0)
+                    c.stroke(position, tip, visible * .13, WHITE, fade * light, .0, .0)
+                }
+                return@layer
+            }
+            val travel = shot.core.distanceTo(end)
+            val passed = travel * progress
+            val tail = min(passed, body * 4.5)
+            for (i in 0..if (crowded) 39 else 95) {
+                val a = TAU * noise(i * 43 + 15)
+                val radial = x.scale(cos(a)).add(y.scale(sin(a)))
+                val u = noise(i * 71 + 17)
+                val d = tail * u
+                val p = position.subtract(normal.scale(d)).add(radial.scale(visible * (.54 + u * .9)))
+                val tip = p.subtract(normal.scale(min(passed - d, body * (.45 + noise(i + 4) * 1.4))))
+                    .add(radial.scale(visible * (.1 + .3 * u)))
+                val k = (1 - u) * (.45 + .55 * noise(i * 11))
+                c.stroke(p, tip, visible * .035, ICE, k, .0, .0)
+                c.stroke(p, tip, visible * .008, WHITE, k, .0, .0)
+            }
         }
     }
 
+    private fun wake() {
+        val progress = (t - 2.0) / (arrival - 2.0)
+        val body = Grasp.coreRadius(shot.amount, 1.0)
+        frame.layer("mach", glow, ProceduralPriority.OUTLINE) { c ->
+            // An expanding cone of visible wake with discrete detached
+            // pressure fronts. Each front stays at its traversal point.
+            for (i in 0..if (crowded) 3 else 7) {
+                val stamp = (i + 1.0) / 10.0
+                if (progress <= stamp) continue
+                val lifetime = (progress - stamp) * (arrival - 2.0)
+                if (lifetime > 6.0) continue
+                val fade = exp(-.30 * lifetime) * (1 - ease((lifetime - 4.0) * .5))
+                val at = shot.core.lerp(end, stamp)
+                val ring = body * (.74 + lifetime * .42)
+                val r = min(ring, max(2.0, camera.distanceTo(at) * .33))
+                c.ring(at, x, y, r, body * .085 * fade, ICE, .73 * fade, steps = 64)
+                c.ring(at, x, y, r, body * .018 * fade, WHITE, .9 * fade, steps = 64)
+                if (effects > .0 && i % 2 == 0)
+                    GlassOptics.grasp(26, at, x.scale(r / .78), y.scale(r / .78),
+                        (lifetime / 6.0).coerceIn(.0, 1.0), power, effects * fade)
+            }
+        }
+    }
+
+    private fun enclosure(seconds: Double) {
+        val u = (contact / Grasp.IMPLODE).coerceIn(.0, 1.0)
+        val opening = 1 - (1 - ease(u / .30)).pow(3)
+        val pull = ease((u - .65) / .35)
+        val enclosure = radius * (0.055 + .945 * opening) * (1 - .94 * pull)
+        val (right, up) = basis(end)
+        if (effects > .0)
+            billboard(25, end, enclosure / .85, u, power, effects * (1 - .65 * pull))
+        val flash = (seconds - arrival / 20.0) / .16
+        if (flash in .0..1.0 && effects > .0 && light == 1.0)
+            GlassOptics.grasp(17, end, Vec3.ZERO, Vec3.ZERO, flash, power,
+                .72 * effects * (1 - ease(flash)))
+        if (contact < 5.7) {
+            val shock = ease(contact / 5.7)
+            billboard(15, end, radius * (.2 + 1.55 * shock) / .80, contact, power,
+                (1 - shock) * effects)
+        }
+        frame.layer("compression", glow, ProceduralPriority.OUTLINE) { c ->
+            // A perturbed spherical envelope with latitude/longitude
+            // ripples to give a distinct silhouette from the outgoing shock.
+            for (j in 0..2) {
+                val a = j * PI / 3.0 + contact * .036
+                val axis = right.scale(cos(a)).add(up.scale(sin(a)))
+                val other = right.scale(-sin(a) * .23).add(up.scale(cos(a) * .23))
+                    .add(right.cross(up).scale(.97))
+                fun edge(v: Double): Vec3 {
+                    val r = enclosure * (1 + .036 * sin(v * 7 + a * 3 - contact * .3) +
+                        .018 * cos(v * 13 + a * 5))
+                    return end.add(axis.scale(cos(v) * r)).add(other.scale(sin(v) * r))
+                }
+                var previous = edge(.0)
+                for (i in 1..80) {
+                    val next = edge(TAU * i / 80)
+                    c.stroke(previous, next, radius * .007 * (1 - pull), ICE, .62)
+                    c.stroke(previous, next, radius * .0018 * (1 - pull), WHITE, .83 * light)
+                    previous = next
+                }
+            }
+            for (i in 0..if (crowded) 31 else 72) {
+                val seed = noise(i * 47 + 9)
+                val theta = TAU * noise(i * 71 + 5)
+                val v = 2 * noise(i * 137 + 1) - 1
+                val h = sqrt(max(.0, 1 - v * v))
+                val dir = Vec3(cos(theta) * h, v, sin(theta) * h)
+                val phase = (u - .15 - seed * .39) / .45
+                if (phase !in .0..1.4) continue
+                val blink = sin(PI * phase.coerceIn(.0, 1.0)).pow(2)
+                val distance = enclosure * (.34 + .65 * noise(i * 31))
+                val at = end.add(dir.scale(distance))
+                val size = radius * (.006 + .020 * seed) * (1 - .70 * pull)
+                c.star(at, size * (1 + blink), if (i % 7 == 0) PEARL else ICE, blink * light, 1.3)
+                if (pull > .0) {
+                    val from = end.add(dir.scale(distance * (1 + .3 * pull)))
+                    val tip = end.add(dir.scale(distance * (1 - .66 * pull)))
+                    c.stroke(from, tip, radius * .013 * blink, WHITE, max(blink, pull) * light, .0, .0)
+                }
+            }
+            if (pull > 0.0) {
+                c.disc(end, right, up, enclosure * .68, WHITE, pull * light, .0, 48)
+                c.star(end, enclosure * .22, WHITE, pull * light, 2.7)
+            }
+        }
+    }
     private fun fronts(c: ProceduralCanvas) {
         val (right, up) = basis(end)
         for (j in 0..2) {

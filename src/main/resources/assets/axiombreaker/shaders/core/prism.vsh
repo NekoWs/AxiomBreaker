@@ -31,7 +31,8 @@ void main() {
     if (packedNode.r >= 13.0) {
         axis = UV0;
         material.x = 2.0 * material.x - 1.0;
-        if (packedNode.r == 17.0 || packedNode.r == 19.0 || packedNode.r == 20.0 || packedNode.r >= 22.0) {
+        if (packedNode.r == 17.0 || packedNode.r == 19.0 || packedNode.r == 20.0 ||
+            packedNode.r == 22.0 || packedNode.r == 23.0) {
             viewPoint = gl_Position.xyz / max(0.0001, gl_Position.w);
             pane.w = gl_Position.w;
             pane.z = abs(ProjMat[1][1]);

@@ -61,32 +61,63 @@ vec4 graspEdge(vec2 q, vec2 uv, vec2 size, float time, float speed) {
     return vec4(tint, pane.y * min(1.0, 1.85 * belt));
 }
 
+// Keep the photosphere neutral. Only light from the world behind the
+// lens splits into colours, with the strongest deflection just off the limb.
 vec4 graspCore(vec2 q, vec2 uv, vec2 size, float time, float charge) {
     float r = length(q);
     if (r > 1.0) discard;
-    vec2 n = q / max(0.00001, r);
-    float a = atan(q.y, q.x);
-    float wave = sin(17.0 * a - 0.81 * time + sin(a * 7.0 + time * 0.29) * 2.5);
-    float h = 0.205 + 0.009 * wave + 0.005 * sin(time * 1.12);
-    float rim = abs(r - h);
-    float lens = exp(-9.0 * rim);
-    vec3 scene = dispersed(uv, (n + vec2(-n.y, n.x) * 0.44) * (0.026 * lens * size.y) / size);
-    float core = 1.0 - smoothstep(h - 0.015, h + 0.007, r);
-    float halo = exp(-4.4 * max(0.0, r - h));
-    float corona = exp(-5.8 * abs(r - .39 - .055 * wave));
-    float filament = pow(.5 + .5 * sin(29.0 * a + 21.0 * r - time * .35 + wave * 2.8), 9.0);
-    float shell = exp(-70.0 * abs(r - .47 - .019 * sin(a * 13.0 - time * .43)));
-    float interference = 0.5 + 0.5 * sin(92.0 * r + wave * 1.6 + 1.3 * time);
-    float ray = exp(-abs(q.y) * 148.0) * (1.0 - r) + exp(-abs(q.x) * 240.0) * max(0.0, 0.65 - r);
-    float rays = pow(abs(cos(8.0 * a + 0.06 * time)), 24.0) * exp(-7.2 * rim);
-    vec3 col = scene * (1.0 - 0.85 * halo);
-    col += vec3(0.013, 0.27, 0.98) * halo * (1.15 + 1.28 * charge);
-    col += vec3(0.43, 0.88, 1.0) * (lens * (0.56 + 0.34 * interference) + 0.82 * rays + 2.2 * ray);
-    col += vec3(.08, .51, 1.0) * corona * (.24 + 1.26 * filament) * (.42 + .58 * charge);
-    col += vec3(.64, .97, 1.0) * shell * (.26 + .68 * filament);
-    col += vec3(1.0, 0.69, 0.24) * exp(-98.0 * abs(r - h - 0.026)) * (0.34 + 0.3 * wave);
-    float opacity = max(core, max(.68 * halo, shell * .65 + corona * filament * .35));
-    return vec4(mix(col, vec3(1.0), core), pane.y * opacity * (1.0 - smoothstep(0.56, 1.0, r)));
+    if (r <= .289) return vec4(vec3(1.0), pane.y);
+    vec2 n = q / r;
+    float a = atan(n.y, n.x);
+    float d = max(0.0, r - .30);
+    float halo = exp(-7.8 * d);
+    float bend = exp(-4.9 * d) * (.64 + .36 * charge);
+    float ripple = sin(a * 5.0 + time * .22 + sin(a * 9.0 - time * .11));
+    vec2 ray = n + vec2(-n.y, n.x) * (.07 + .062 * ripple);
+    vec2 offset = -ray * size.y / size * bend * (.046 + .016 * sin(d * 21.0));
+    vec3 col = dispersed(uv, offset);
+    float caustic = exp(-95.0 * abs(d - .087 - .008 * ripple));
+    float fringe = exp(-55.0 * abs(d - .18 + .017 * ripple));
+    col *= 1.0 - .52 * exp(-27.0 * abs(d - .13));
+    col += vec3(1.00, .995, .987) * (halo * 1.18 + .49 * caustic);
+    col += vec3(.68, .87, 1.0) * (.29 * fringe + halo * .28);
+    float limb = smoothstep(.296, .318, r);
+    return vec4(mix(vec3(1.0), col, limb), pane.y * (1.0 - smoothstep(.48, .97, r)));
+}
+
+// A refractive, closed shell with a grazing reflection. Leave its interior
+// transparent enough for the converging stars and the actual impact site.
+vec4 graspShell(vec2 q, vec2 uv, vec2 size, float phase, float power) {
+    vec2 p = q / .85;
+    float r = length(p);
+    if (r > 1.09) discard;
+    vec2 n = p / max(.001, r);
+    float z = sqrt(max(.0, 1.0 - r*r));
+    float edge = abs(1.0 - r);
+    float rim = exp(-edge * 19.0);
+    float line = exp(-edge * 155.0);
+    float pull = smoothstep(.63, 1.0, phase);
+    float wave = sin(z * 26.0 + phase * 19.0 + p.x * 2.5);
+    float reflection = pow(max(0.0, dot(vec3(p,z), vec3(-.49,.68,.54))), 24.0);
+    vec2 bend = n * size.y / size * (r*z * (.048 + .08*pull) + .024 * rim);
+    vec3 col = dispersed(uv, bend * (1.0 + .15 * wave));
+    col *= .84 - .35 * pull;
+    col += vec3(.39, .74, 1.0) * (.13 + .72 * rim + .069 * wave + .52 * reflection);
+    col += vec3(1.0) * (line + .34 * pull * rim);
+    float alpha = .26 + .12 * power + .57 * rim + .15 * pull;
+    return vec4(col, pane.y * min(1.0, alpha) * (1.0 - smoothstep(1.0, 1.09, r)));
+}
+
+vec4 graspMach(vec2 q, vec2 uv, vec2 size, float phase, float power) {
+    float r = length(q);
+    float d = r - .78;
+    if (abs(d) > .21) discard;
+    float front = exp(-34.0 * abs(d));
+    float back = exp(-51.0 * abs(d + .087));
+    float pressure = (.016 + .024 * power) * (front - .65 * back);
+    vec3 col = dispersed(uv, q / r * pressure * size.y / size);
+    col += vec3(.68, .87, 1.0) * (.91 * front + .34 * back) * (1.0 - .65 * phase);
+    return vec4(col, pane.y * (1.0 - smoothstep(.03, .21, abs(d))));
 }
 
 vec4 graspWave(vec2 q, vec2 uv, vec2 size, float age, float force) {
@@ -176,7 +207,7 @@ vec4 graspLight(vec2 uv, vec2 size, bool blast) {
     float sky = 1.0 - smoothstep(0.000001, 0.00030, z);
     float shade = shadow * (1.0 - high * (1.0 - sky)) * (0.65 + 0.35 * smoothstep(0.0, 0.65, r));
     vec3 tinted = scene * (1.0 - shade * vec3(1.12, 0.93, 0.62));
-    vec3 color = blast ? mix(vec3(1.0, .94, .64), vec3(1.0, .29, .06), smoothstep(7.0, 26.0, t)) : vec3(.15, .64, 1.0);
+    vec3 color = blast ? mix(vec3(1.0, .94, .64), vec3(1.0, .29, .06), smoothstep(7.0, 26.0, t)) : vec3(.84, .94, 1.0);
     float bloom = exp(-r * (blast ? 5.8 : 11.5)) * 0.19;
     tinted += color * (falloff * (0.24 + 0.82 * scene) * (blast ? 1.55 : 0.76) + wave * 0.63 + bloom);
     tinted += vec3(0.96, 0.98, 1.0) * falloff * falloff * (blast ? 1.28 : 0.34);
@@ -282,6 +313,8 @@ vec4 graspAfterheat(vec2 uv) {
 }
 
 vec4 grasp(vec2 uv, vec2 size) {
+    if (pane.x == 25.0) return graspShell(material, uv, size, axis.x, axis.y);
+    if (pane.x == 26.0) return graspMach(material, uv, size, axis.x, axis.y);
     if (pane.x == 22.0) return graspSever(uv, size);
     if (pane.x == 23.0) return graspConvergence(uv, size);
     if (pane.x == 24.0) return graspAfterheat(uv);

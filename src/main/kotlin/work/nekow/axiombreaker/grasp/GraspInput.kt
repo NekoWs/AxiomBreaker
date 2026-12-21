@@ -28,21 +28,32 @@ internal object GraspInput {
     private var pending = 0
     private var focused = false
     private var waitForKeyUp = false
-    var radius = Grasp.RADIUS
+    var radius = Grasp.EDGE / 2
         private set
+    private var share = 100
+    fun current(use: Int) = use == pending
+    fun resetShare() { share = 100 }
 
     @JvmStatic @SubscribeEvent
     fun scroll(event: InputEvent.MouseScrollingEvent) {
         val mc = Minecraft.getInstance()
         val player = mc.player ?: return
         if (mc.gui.screen() != null || !mc.options.keyShift.isDown || player.isUsingItem ||
-            player.isSpectator || event.scrollDeltaY == .0 || GraspClient.bound(player.uuid) ||
+            player.isSpectator || event.scrollDeltaY == .0 ||
             player.mainHandItem.item !is GraspStaff && player.offhandItem.item !is GraspStaff) return
         event.isCanceled = true
         val step = if (event.scrollDeltaY > 0) 1 else -1
+        if (GraspClient.bound(player.uuid)) {
+            val choices = Grasp.shares
+            share = choices[(choices.indexOf(share) + step).coerceIn(choices.indices)]
+            val amount = if (share == 0) Component.translatable("item.axiombreaker.grasp.unit")
+                else Component.literal("$share%")
+            player.sendOverlayMessage(Component.translatable("item.axiombreaker.grasp.share", amount))
+            return
+        }
         val sizes = Grasp.radii
         radius = sizes[(sizes.indexOf(radius) + step).coerceIn(sizes.indices)]
-        player.sendOverlayMessage(Component.translatable("item.axiombreaker.grasp.size", radius * 2 + 1))
+        player.sendOverlayMessage(Component.translatable("item.axiombreaker.grasp.size", Grasp.edge(radius)))
     }
 
     private fun remember(mc: Minecraft) {
@@ -93,7 +104,7 @@ internal object GraspInput {
                 player.yRot = start.yaw
                 player.xRot = start.pitch
             }
-            ClientPacketDistributor.sendToServer(GraspScale(radius))
+            ClientPacketDistributor.sendToServer(GraspScale(radius, share))
             mc.gameMode?.useItem(player, event.hand)
         } finally {
             player.yRot = yaw
@@ -132,6 +143,14 @@ internal object GraspInput {
             if (pending > 0) ClientPacketDistributor.sendToServer(GraspControl(pending, true))
             denied(pending)
         } else if (!down) {
+            if (pending > 0 && GraspClient.waiting(player.uuid)) {
+                // A release sent in the last round trip before the ready
+                // signal must not turn into a shot on a high-latency link.
+                ClientPacketDistributor.sendToServer(GraspControl(pending, true))
+                denied(pending)
+                player.sendOverlayMessage(Component.translatable("item.axiombreaker.grasp.incomplete"))
+                return
+            }
             GraspClient.released(player.uuid)
             // Vanilla would otherwise send RELEASE_USE_ITEM before the final rotation.
             sendReleaseAngle(player)

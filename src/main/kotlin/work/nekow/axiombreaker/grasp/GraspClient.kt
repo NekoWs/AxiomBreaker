@@ -38,7 +38,8 @@ internal object GraspClient {
     private val limits = ProceduralLimits(layers = 8, points = 6000, vertices = 82000, triangles = 24000)
     private val fields = mutableMapOf<UUID, Field>()
     private val finishing = mutableListOf<Field>()
-    private val blasts = mutableListOf<Pair<Long, GraspShot>>()
+    private data class Blast(val at: Long, val shot: GraspShot, val sonic: Boolean)
+    private val blasts = mutableListOf<Blast>()
     private var world: ClientLevel? = null
     private var hover: ProceduralPlayback? = null
     private var serial = 0L
@@ -112,8 +113,8 @@ internal object GraspClient {
         }
     }
 
-    internal class Field(val level: ClientLevel, val signal: GraspSignal, var severed: Long = -1L) {
-        private val id = -(++serial)
+    internal class Field(val level: ClientLevel, val signal: GraspSignal, landingFrom: Field? = null) {
+        val id = -(++serial)
         val center = Grasp.center(signal.anchor)
         val lifting = signal.phase == Phase.LIFT
         val charging = signal.phase == Phase.CHARGE
@@ -133,12 +134,24 @@ internal object GraspClient {
             }
         }
         private val high = if (lifting) order.maxByOrNull { it.y } else null
-        val severAge get() = if (severed < 0L) -1.0 else (Util.getMillis() - severed) * .001
+        private var severed: Long = landingFrom?.severed ?: -1L
+        val severAge get() = age(severed)
         private var armed = true
         private val start = level.gameTime - signal.ticks
         private var released: Double? = null
-        private var releaseTime = -1L
-        val collapse get() = if (releaseTime < 0L) .0 else ease((Util.getMillis() - releaseTime) / 175.0)
+        private val cutAt = Util.getMillis()
+        private var tremorAt = -1L
+        private var ceilingAt: Long = landingFrom?.ceilingAt ?: -1L
+        private var starAt = -1L
+        private var canHit = true
+        private var lastTick = cutAt
+        private fun age(time: Long) = if (time < 0) -1.0 else (Util.getMillis() - time) * .001
+        val cutAge get() = age(cutAt)
+        val tremorAge get() = age(tremorAt)
+        val ceilingAge get() = age(ceilingAt)
+        val starAge get() = age(starAt)
+        private val visualTicks get() = elapsed + if (released != null) .0
+            else ((Util.getMillis() - lastTick) / 50.0).coerceIn(.0, 1.0)
         private var lastHeight = .0
         private var expire = 0L
         private var restored = false
@@ -155,19 +168,50 @@ internal object GraspClient {
             private set
         var count = 0
             private set
-        val fraction get() = count.toDouble() / order.size.coerceAtLeast(1)
-        val core get() = Grasp.core(signal.focus, count, signal.total)
-        val height: Double get() {
+        val fraction get() = (visualTicks / Grasp.DRAW).coerceIn(.0, 1.0)
+        val core = signal.focus
+        val waiting get() = charging && starAt < 0
+        private val requested: Double get() {
             if (!lifting) return .0
             released?.let { return it }
             val caster = level.getPlayerByUUID(signal.owner)
-            return Grasp.height(signal.pitch, caster?.xRot ?: signal.pitch, signal.lever, signal.lift)
+            return Grasp.height(signal.pitch, caster?.xRot ?: signal.pitch, signal.lever, signal.lift, clearance.toInt())
+        }
+        val height: Double get() {
+            val h = requested
+            if (!lifting || released != null || h <= .0 || h >= signal.lift) return h
+            val age = tremorAge
+            if (age !in .0.. .16) return h
+            // Brief impulse only. Never integrate a velocity or lag behind a flick.
+            val vibration = .20 * sin(age * 102) * (1 - age / .16)
+            return (h + vibration * min(1.0, h)).coerceIn(.0, signal.lift.toDouble())
+        }
+
+        fun ignite() {
+            if (!waiting || released != null) return
+            starAt = Util.getMillis()
+            elapsed = Grasp.DRAW
+            sound(Voices.graspReady.get(), core, 1f)
+            if (signal.owner == mc.player?.uuid) kick = Kick(.42)
+            lastHint = -1
         }
 
         // Sample on the render path as well as the game tick. A fast flick
         // can clear the entire depth and land between two server updates.
         fun detectSeparation(h: Double) {
             if (!lifting) return
+            if (h >= .16 && tremorAt < 0) {
+                tremorAt = Util.getMillis()
+                sound(Voices.graspTremor.get(), center, .95f)
+                if (signal.owner == mc.player?.uuid) kick = Kick(.36)
+            }
+            if (h < signal.lift - min(3.0, signal.lift * .4)) canHit = true
+            if (canHit && h >= signal.lift && ceilingAge !in .0.. .42) {
+                ceilingAt = Util.getMillis()
+                canHit = false
+                sound(Voices.graspCeiling.get(), center.add(.0, h, .0), 1f)
+                if (signal.owner == mc.player?.uuid) kick = Kick(1.06)
+            }
             if (h < clearance - min(2.0, clearance * .55)) armed = true
             if (!armed || h < clearance) return
             armed = false
@@ -187,9 +231,13 @@ internal object GraspClient {
                 RiftProjection.showLift(level, id, Grasp.HOLD + 40L, order, snapshot)
                 tone = Tone(this).also { mc.soundManager.play(it) }
             }
+            if (charging) {
+                GraspOrbit.show(id, level, order, snapshot, core, signal.target) { visualTicks }
+                if (signal.ticks >= Grasp.DRAW) starAt = cutAt - 1000L
+            }
             when (signal.phase) {
                 Phase.LIFT -> sound(Voices.graspLock.get(), center, 1f)
-                Phase.LAND -> sound(Voices.graspLand.get(), center, 1f)
+                Phase.LAND -> sound(Voices.graspLand.get(), center, if (ceilingAge in .0.. .4) .46f else 1f)
                 else -> Unit
             }
             update()
@@ -197,8 +245,7 @@ internal object GraspClient {
 
         fun freeze() {
             if ((lifting || charging) && released == null) {
-                releaseTime = Util.getMillis()
-                released = height.roundToInt().toDouble()
+                released = requested.roundToInt().toDouble()
                 detectSeparation(released!!)
                 tone?.let { mc.soundManager.stop(it) }
                 tone = null
@@ -211,13 +258,14 @@ internal object GraspClient {
             val using = caster?.useItem?.item is GraspStaff
             if (lifting) {
                 val h = height
-                detectSeparation(h)
+                detectSeparation(requested)
                 speed = max(.53 * speed, min(1.0, abs(h - lastHeight) * .32))
                 lastHeight = h
             }
             if (charging && released == null) {
-                elapsed = if (local && using) caster.ticksUsingItem else (level.gameTime - start).toInt()
-                count = Grasp.portion(elapsed, signal.total, order) { snapshot[it] }
+                lastTick = Util.getMillis()
+                elapsed = max(elapsed, if (local && using) caster.ticksUsingItem else (level.gameTime - start).toInt())
+                count = Grasp.portion(elapsed, signal.target, order) { snapshot[it] }
             }
             if (previousCount != count) {
                 bounds = extents.advance(order, count)
@@ -231,25 +279,27 @@ internal object GraspClient {
                 previousCount = count
             }
             if (local && using && (lifting || charging)) {
-                val n = if (lifting) height.roundToInt() else count
+                val n = if (lifting) requested.roundToInt() else count
                 if (n != lastHint || level.gameTime % 20L == 0L) {
                     val key = when {
+                        charging && !waiting -> "ready"
                         !lifting -> "amount"
                         n == 0 -> "pull"
                         else -> "height"
                     }
-                    caster.sendOverlayMessage(Component.translatable("item.axiombreaker.grasp.$key", n, order.size,
+                    caster.sendOverlayMessage(Component.translatable("item.axiombreaker.grasp.$key", n, signal.target,
                         (Grasp.blastRadius(count) * 2).roundToInt()))
                     lastHint = n
                 }
             }
             if (scene?.active != true) scene = play(center, Grasp.HOLD) {
-                detectSeparation(height)
+                detectSeparation(requested)
                 GraspArt(it, center).field(this)
             }
         }
 
         fun stop(next: GraspSignal?) {
+            if (charging) GraspOrbit.hide(id)
             scene?.stop()
             tone?.let { mc.soundManager.stop(it) }
             if (!lifting && !charging) return
@@ -296,6 +346,12 @@ internal object GraspClient {
 
     fun denied(use: Int) = GraspInput.denied(use)
 
+    fun ready(packet: GraspReady) {
+        if (packet.owner != mc.player?.uuid || GraspInput.current(packet.use)) fields[packet.owner]?.ignite()
+    }
+
+    fun waiting(owner: UUID) = fields[owner]?.waiting == true
+
     fun receive(signal: GraspSignal) {
         val level = mc.level ?: return
         if (world !== level) reset(level)
@@ -303,15 +359,17 @@ internal object GraspClient {
         finishing.removeIf { field ->
             if (field.signal.owner != signal.owner) false else { field.finish(); true }
         }
+        if (signal.owner == mc.player?.uuid && (signal.phase == Phase.CLEAR || signal.phase == Phase.LAND))
+            GraspInput.resetShare()
         val previous = fields.remove(signal.owner)
         if (signal.phase == Phase.LAND) previous?.detectSeparation(signal.lift.toDouble())
         previous?.stop(signal)
         if (signal.phase != Phase.CLEAR) {
-            val field = Field(level, signal, if (signal.phase == Phase.LAND) previous?.severed ?: -1L else -1L)
+            val field = Field(level, signal, previous?.takeIf { signal.phase == Phase.LAND })
             fields[signal.owner] = field
             field.start()
             if (signal.phase == Phase.LAND && signal.owner == mc.player?.uuid) {
-                if (field.severAge !in .0.. .36) kick = Kick(.41)
+                if (field.severAge !in .0.. .36 && field.ceilingAge !in .0.. .42) kick = Kick(.41)
                 mc.player?.sendOverlayMessage(Component.translatable("item.axiombreaker.grasp.placed",
                     signal.lift, Component.keybind("key.use")))
             }
@@ -324,22 +382,23 @@ internal object GraspClient {
         val local = shot.owner == mc.player?.uuid
         val force = Grasp.power(shot.amount)
         sound(Voices.graspFire.get(), shot.core, 1f, (1.03 - .1 * force).toFloat())
-        val delay = ((mc.cameraEntity?.position()?.distanceTo(shot.end) ?: .0) / 32).roundToInt().coerceIn(0, 6)
-        blasts.add(level.gameTime + 5L + delay to shot)
+        val arrival = level.gameTime + Grasp.flight(shot.core, shot.end)
+        blasts.add(Blast(arrival, shot, true))
+        blasts.add(Blast(arrival + Grasp.IMPLODE, shot, false))
         if (local) {
             kick = Kick(1.03 + .49 * force)
             mc.player?.sendOverlayMessage(Component.empty())
         }
         var onset = -1L
         var flash = local && !mc.options.hideLightningFlash().get()
-        play(shot.end, 106) { frame ->
+        play(shot.end, 128) { frame ->
             val now = Util.getMillis()
             if (onset < 0) {
                 onset = now
                 if (now - lastFlash < 750 || mc.cameraEntity !== mc.player) flash = false
                 if (flash) lastFlash = now
             }
-            GraspBlast(frame, shot).draw(if (flash) (now - onset) * .001 else -1.0)
+            GraspBlast(frame, shot).draw(if (flash) frame.age / 20.0 else -1.0)
         }
     }
 
@@ -384,6 +443,8 @@ internal object GraspClient {
         finishing.forEach { it.finish() }
         finishing.clear()
         blasts.clear()
+        GraspOrbit.clear()
+        GraspInput.resetShare()
         LiftRenderer.clear()
         kick = null
         world = level
@@ -399,8 +460,12 @@ internal object GraspClient {
         finishing.removeIf { if (it.ready()) { it.finish(); true } else false }
         bulkUpdates = finishing.any { it.order.size >= 4096 } ||
             fields.values.any { (it.lifting || it.charging) && it.order.size >= 4096 }
-        blasts.removeIf { (at, shot) ->
-            if (at > level.gameTime) false else {
+        blasts.removeIf { (at, shot, sonic) ->
+            if (at > level.gameTime) false else if (sonic) {
+                sound(Voices.graspSonic.get(), shot.end, 1f)
+                if (shot.owner == player.uuid) kick = Kick(.77)
+                true
+            } else {
                 sound(Voices.graspBlast.get(), shot.end, 1f, (1.02 - .12 * Grasp.power(shot.amount)).toFloat())
                 if (shot.owner == player.uuid) kick = Kick(.83 + 1.12 * Grasp.power(shot.amount))
                 true

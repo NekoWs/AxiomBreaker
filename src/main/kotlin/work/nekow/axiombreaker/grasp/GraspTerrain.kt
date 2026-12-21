@@ -100,13 +100,30 @@ internal object GraspTerrain {
         val anchor = hit.blockPos.immutable()
         val level = player.level()
         val cells = linkedMapOf<BlockPos, BlockState>()
+        val edge = Grasp.edge(radius)
+        val span = -radius until edge - radius
+        // Fit trees and hills by raising the entire cut plane. They do not
+        // get extra layers appended to the bottom of an already full cube.
+        var cap = 0
+        for (x in span) for (z in span) {
+            val column = anchor.offset(x, 0, z)
+            if (!sight.valid(column)) return null
+            val chunk = sight.chunk(column.x, column.z) ?: return null
+            for (y in minOf(Grasp.ABOVE, edge - 1) downTo cap + 1) {
+                val pos = column.above(y)
+                if (level.isInsideBuildHeight(pos) && !chunk.getBlockState(pos).isAir) {
+                    cap = y
+                    break
+                }
+            }
+        }
         var limit = Grasp.RISE
-        for (x in -radius..radius) for (z in -radius..radius) {
+        for (x in span) for (z in span) {
             val column = anchor.offset(x, 0, z)
             if (!sight.valid(column)) return null
             val chunk = sight.chunk(column.x, column.z) ?: return null
             var top: BlockPos? = null
-            for (y in -radius * 2..minOf(Grasp.ABOVE, radius * 2)) {
+            for (y in cap + 1 - edge..cap) {
                 val pos = column.above(y)
                 if (!level.isInsideBuildHeight(pos)) continue
                 val state = chunk.getBlockState(pos)
@@ -128,7 +145,7 @@ internal object GraspTerrain {
             }
         }
         if (anchor !in cells || limit < 1 || !whole(cells)) return null
-        return GraspMark(anchor, limit, cells.size, cells, radius) to Grasp.lever(player, hit.location)
+        return GraspMark(anchor, limit, cells.size, cells, radius, edge) to Grasp.lever(player, hit.location)
     }
 
     private fun occupied(level: ServerLevel, anchor: BlockPos, placed: Map<BlockPos, BlockState>): Boolean {
@@ -147,7 +164,7 @@ internal object GraspTerrain {
      * No move ever takes its input from a previously written destination. */
     fun lift(grip: GraspGrip): GraspMark? {
         val src = grip.mark
-        val dy = Grasp.height(grip.pitch, grip.player.xRot, grip.lever, src.lift).roundToInt()
+        val dy = Grasp.height(grip.pitch, grip.player.xRot, grip.lever, src.lift, src.clearance).roundToInt()
         if (dy < 1) return null
         val anchor = src.anchor.above(dy)
         for ((pos, expected) in src.cells) {
@@ -163,7 +180,7 @@ internal object GraspTerrain {
         val data = GraspData.get(grip.level)
         if (src.cells.keys.any(data::marked) || dst.keys.any(data::marked)) return null
         if (!commit(grip, live, dst)) return null
-        return GraspMark(anchor, dy, src.total, dst, src.radius).apply { prune(grip.level) }
+        return GraspMark(anchor, dy, src.total, dst, src.radius, src.edge).apply { prune(grip.level) }
     }
 
     fun consume(grip: GraspGrip, count: Int): Int {
@@ -186,18 +203,17 @@ internal object GraspTerrain {
         return cells.size
     }
 
-    fun crater(grip: GraspGrip, center: Vec3, amount: Int) {
+    fun crater(grip: GraspGrip, center: Vec3, r: Double, original: (BlockPos) -> Boolean, valid: () -> Boolean) {
         val level = grip.level
         val data = GraspData.get(level)
-        val r = Grasp.blastRadius(amount)
-        if (r > 16.0) return GraspExcavation.submit(grip, center, r)
         val cells = linkedMapOf<BlockPos, BlockState>()
         for (p in BlockPos.betweenClosed(AABB(center, center).inflate(r))) {
-            if (p.distToCenterSqr(center) > r * r || !level.isInWorldBounds(p) || !grip.sight.valid(p)) continue
+            if (!GraspExcavation.contains(p.x + .5 - center.x, p.y + .5 - center.y, p.z + .5 - center.z, r) ||
+                !original(p) || !level.isInWorldBounds(p) || !grip.sight.valid(p)) continue
             val state = level.getBlockState(p)
             if (excavatable(grip.player, p, state) && !data.marked(p)) cells[p.immutable()] = state
         }
-        excavate(grip, center, r, cells, valid = grip::valid)
+        excavate(grip, center, r, cells, original, valid)
     }
 
     fun excavate(grip: GraspGrip, center: Vec3, r: Double, cells: LinkedHashMap<BlockPos, BlockState>,

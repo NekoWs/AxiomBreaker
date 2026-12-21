@@ -83,7 +83,7 @@ internal data class Manifestation(
         }
 
         fun register(event: RegisterPayloadHandlersEvent) {
-            val registry = event.registrar("20")
+            val registry = event.registrar("21")
             RiftSignal.register(registry)
             GraspSignal.register(registry)
             registry.playToClient(GazeDeaths.TYPE, GazeDeaths.codec) { packet, context ->

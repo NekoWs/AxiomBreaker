@@ -3,6 +3,10 @@
     "subtitle": "subtitles.axiombreaker.grasp_lock",
     "sounds": [{ "name": "axiombreaker:grasp_lock", "attenuation_distance": 256, "preload": true }]
   },
+  "grasp_tremor": {
+    "subtitle": "subtitles.axiombreaker.grasp_tremor",
+    "sounds": [{ "name": "axiombreaker:grasp_tremor", "attenuation_distance": 256, "preload": true }]
+  },
   "grasp_lift": {
     "subtitle": "subtitles.axiombreaker.grasp_lift",
     "sounds": [{ "name": "axiombreaker:grasp_lift", "attenuation_distance": 256, "preload": true }]
@@ -10,6 +14,10 @@
   "grasp_sever": {
     "subtitle": "subtitles.axiombreaker.grasp_sever",
     "sounds": [{ "name": "axiombreaker:grasp_sever", "attenuation_distance": 384, "preload": true }]
+  },
+  "grasp_ceiling": {
+    "subtitle": "subtitles.axiombreaker.grasp_ceiling",
+    "sounds": [{ "name": "axiombreaker:grasp_ceiling", "attenuation_distance": 384, "preload": true }]
   },
   "grasp_land": {
     "subtitle": "subtitles.axiombreaker.grasp_land",
@@ -19,9 +27,17 @@
     "subtitle": "subtitles.axiombreaker.grasp_charge",
     "sounds": [{ "name": "axiombreaker:grasp_charge", "attenuation_distance": 384, "preload": true }]
   },
+  "grasp_ready": {
+    "subtitle": "subtitles.axiombreaker.grasp_ready",
+    "sounds": [{ "name": "axiombreaker:grasp_ready", "attenuation_distance": 384, "preload": true }]
+  },
   "grasp_fire": {
     "subtitle": "subtitles.axiombreaker.grasp_fire",
     "sounds": [{ "name": "axiombreaker:grasp_fire", "attenuation_distance": 384, "preload": true }]
+  },
+  "grasp_sonic": {
+    "subtitle": "subtitles.axiombreaker.grasp_sonic",
+    "sounds": [{ "name": "axiombreaker:grasp_sonic", "attenuation_distance": 384, "preload": true }]
   },
   "grasp_blast": {
     "subtitle": "subtitles.axiombreaker.grasp_blast",

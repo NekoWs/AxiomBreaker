@@ -194,18 +194,20 @@ internal object LiftRenderer {
         val surface = IntOpenHashSet()
         var mesh: List<Mesh>? = null
     }
-    private class Mesh(val layer: ChunkSectionLayer, val vertices: IntArray) {
-        fun submit(pose: PoseStack.Pose, buffer: VertexConsumer) {
+    internal class Mesh(val layer: ChunkSectionLayer, val vertices: IntArray) {
+        fun submit(pose: PoseStack.Pose, buffer: VertexConsumer, rotate: Boolean = false) {
             var i = 0
             val matrix = pose.pose()
             val vector = org.joml.Vector3f()
+            val normal = org.joml.Vector3f()
             while (i < vertices.size) {
                 matrix.transformPosition(Float.fromBits(vertices[i]), Float.fromBits(vertices[i + 1]),
                     Float.fromBits(vertices[i + 2]), vector)
+                normal.set(Float.fromBits(vertices[i + 8]), Float.fromBits(vertices[i + 9]), Float.fromBits(vertices[i + 10]))
+                if (rotate) pose.transformNormal(normal, normal)
                 buffer.addVertex(vector.x, vector.y, vector.z, vertices[i + 3],
                     Float.fromBits(vertices[i + 4]), Float.fromBits(vertices[i + 5]),
-                    vertices[i + 6], vertices[i + 7], Float.fromBits(vertices[i + 8]),
-                    Float.fromBits(vertices[i + 9]), Float.fromBits(vertices[i + 10]))
+                    vertices[i + 6], vertices[i + 7], normal.x(), normal.y(), normal.z())
                 i += 11
             }
         }
@@ -241,6 +243,48 @@ internal object LiftRenderer {
             }
             if (!state.fluidState.isEmpty)
                 fluids.tesselate(block, pos, { layers.getValue(it) }, state, state.fluidState)
+        }
+        return layers.mapNotNull { (layer, buffer) ->
+            buffer.packed().takeIf { it.isNotEmpty() }?.let { Mesh(layer, it) }
+        }
+    }
+
+    // A detached fragment keeps the same baked texture, biome tint, random
+    // seed and fluid model as the corresponding island cell.
+    internal fun fragment(level: ClientLevel, pos: BlockPos, state: BlockState): List<Mesh> {
+        val mc = Minecraft.getInstance()
+        val manager = mc.modelManager
+        val renderer = ModelBlockRenderer(mc.options.ambientOcclusion().get(), false, mc.blockColors)
+        val layers = ChunkSectionLayer.entries.associateWith { Vertices() }
+        val block = object : MovingBlockRenderState() {
+            override fun getBrightness(layer: LightLayer, pos: BlockPos) = 15
+        }.apply {
+            blockPos = pos
+            randomSeedPos = pos
+            blockState = state
+            biome = level.getBiome(pos)
+            cardinalLighting = level.cardinalLighting()
+            lightEngine = level.lightEngine
+        }
+        if (state.renderShape == RenderShape.MODEL) {
+            val opaque = ModelBlockRenderer.forceOpaque(mc.options.cutoutLeaves().get(), state)
+            renderer.tesselateBlock({ x, y, z, quad, instance ->
+                val layer = if (opaque) ChunkSectionLayer.SOLID else quad.materialInfo().layer()
+                layers.getValue(layer).putBlockBakedQuad(x, y, z, quad, instance)
+            }, -.5f, -.5f, -.5f, block, pos, state, manager.blockStateModelSet.get(state), state.getSeed(pos))
+        }
+        if (!state.fluidState.isEmpty) {
+            val fluid = FluidRenderer(manager.fluidStateModelSet)
+            fluid.tesselate(block, pos, { layer ->
+                val target = layers.getValue(layer)
+                object : VertexConsumer by target {
+                    override fun addVertex(x: Float, y: Float, z: Float, color: Int, u: Float, v: Float,
+                                           overlayCoords: Int, lightCoords: Int, nx: Float, ny: Float, nz: Float) {
+                        target.addVertex(x - (pos.x and 15) - .5f, y - (pos.y and 15) - .5f,
+                            z - (pos.z and 15) - .5f, color, u, v, overlayCoords, lightCoords, nx, ny, nz)
+                    }
+                }
+            }, state, state.fluidState)
         }
         return layers.mapNotNull { (layer, buffer) ->
             buffer.packed().takeIf { it.isNotEmpty() }?.let { Mesh(layer, it) }

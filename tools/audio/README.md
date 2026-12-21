@@ -2,16 +2,16 @@
 
 ## 当前游戏音效
 
-六门法术使用本地 Stable Audio 3 Medium 生成的 [92 条分轨](stable-audio/)。安装 Python、NumPy、SciPy，并将带 libvorbis 的 FFmpeg 加入 PATH。在仓库根目录运行以下命令即可离线重混。
+六门法术使用本地 Stable Audio 3 Medium 生成的[分轨](stable-audio/)，目录包含历史版本。安装 Python、NumPy、SciPy，并将带 libvorbis 的 FFmpeg 加入 PATH。在仓库根目录运行以下命令即可离线重混。
 
 ```sh
 python tools/audio/mix_starfire_abyss.py
 python tools/audio/mix_tianlu.py
 python tools/audio/mix_rift.py
-python tools/audio/synthesize_grasp.py
+python -B tools/audio/mix_grasp_v3.py
 ```
 
-脚本将 30 段直达声写入 `src/main/resources/assets/axiombreaker/sounds/`，38 段左右声部写入其下的 `vault/`，均为 48 kHz 单声道 Ogg Vorbis。模组运行时无需模型或混音工具。下表列出四门固定时序法术的试听文件。错界与掌界的声音随玩家动作触发。
+脚本将 34 段直达声写入 `src/main/resources/assets/axiombreaker/sounds/`，38 段左右声部写入其下的 `vault/`，均为 48 kHz 单声道 Ogg Vorbis。模组运行时无需模型或混音工具。下表列出四门固定时序法术的试听文件。错界与掌界的声音随玩家动作触发。
 
 | 法术 | 立体声试听 | 时长 | 主声触发刻 |
 | --- | --- | ---: | --- |
@@ -66,6 +66,12 @@ python tools/audio/synthesize_grasp.py
 
 ## 天律 · 掌界
 
+第三版掌界的 11 条直达声均由新的 Stable Audio 3 Medium 独立分轨生成，保存在 `stable-audio/grasp_*_v3.flac` 中，种子为 86122301–86122311。模型和文本编码器沿用本地 ComfyUI 的 Stable Audio 3 Medium，8 步 LCM/simple，CFG 1。每条文件均包含生成提示词和工作流。
+
+`generate_grasp_v3.py --output <ComfyUI音频输出目录>` 可通过本地 8193 端口重新生成缺失的分轨，保留工作流元数据。`python -B tools/audio/mix_grasp_v3.py` 将其重混为当前游戏使用的 11 个 48 kHz 单声道 Vorbis 音效和两侧独立爆炸反射。提升及蓄能为循环声，其余为动作触发声。音爆后段收束并留有静默区，主爆时序由游戏控制。
+
+第三版混音解码检验得到主爆峰值 −4.81 dBTP，主爆的平均响度比发射高 20.50 dB。按实际发射音高曲线、5 至 9 刻飞行、命中音爆、14 刻后主爆时序，覆盖 10 种物质量及左右声道与双反射同向叠加共 150 种情形，最高真峰值 −1.21 dBTP（1 格物质、5 刻飞行）。循环接缝及音爆末尾幅度均通过检查。以下保留历史分轨的制作记录。
+
 [synthesize_grasp.py](synthesize_grasp.py) 从本机 Radeon RX 7800 XT 独立生成的 17 条 Stable Audio 3 Medium 分轨构建七段直达声和两段爆炸反射。素材位于 `stable-audio/grasp_*.flac`，完整生成工作流保存在每条 FLAC 的 `prompt` 标签中。初版种子为 86120701–86120713，新增的完全脱离、质能转化、毁灭爆炸和发射分轨种子分别为 86122101–86122104，时长分别为 2.972、3.994、7.802 和 3.158 秒。
 
 仓库中的分轨已按游戏的空间声源要求转为 48 kHz 单声道。用 ComfyUI 重新生成 44.1 kHz 立体声素材时，可用以下命令转换并保留工作流。每个声道取 44% 的振幅，给重采样预留峰值余量。
@@ -77,14 +83,18 @@ ffmpeg -i grasp_blast_core_00001.flac -map_metadata 0 -af "pan=mono|c0=0.44*c0+0
 | 游戏事件 | 时长 | 声部 |
 | --- | ---: | --- |
 | grasp_lock | 0.65 秒 | 立方体切开的精准晶体裂响 |
+| grasp_tremor | 0.35 秒 | 首次抬升的短促低频震动 |
 | grasp_lift | 2.00 秒（循环） | 地块悬浮时的低频空间压力与回旋泛音 |
 | grasp_sever | 2.20 秒 | 底面脱离地表时的空间断裂、低频冲击与晶体泛音 |
+| grasp_ceiling | 0.80 秒 | 撞上空间屏障时的脆裂截停 |
 | grasp_land | 1.50 秒 | 地块落定的结实冲击和冰蓝碎晶清音 |
 | grasp_charge | 2.00 秒（循环） | 能量转化时的等离子体高频电离与低频空间共鸣 |
-| grasp_fire | 3.00 秒 | 超音速贯穿发射、亮电弧和射束余音 |
+| grasp_ready | 1.20 秒 | 满蓄时明亮的结晶清音 |
+| grasp_fire | 3.00 秒 | 能量球高速发射、切开空气的余音 |
+| grasp_sonic | 0.70 秒 | 命中时音爆、空气吸入及内爆前收束 |
 | grasp_blast | 7.40 秒 | 瞬发裂响、低频连续爆轰、扩散风暴与远雷 |
 
-爆心的直达声包含独立生成的裂响、连续爆轰、风暴与宽阔反射素材。爆炸声在发射后 5 刻起音，根据玩家到爆心的距离再增加最多约 6 刻的延迟。两个 `vault/grasp_blast_*` 反射声位于爆心两侧各 78 格，使用不同延时、变速与频带，时长均为 7.40 秒。直达爆炸声的平均电平比射束高 12.81 dB。脚本检查两个循环文件的接缝，并对 10 种物质量与 7 种起音间隔进行测试。将直达声和双侧反射叠加后，左右声道及单声道合并的最高真峰值为 −2.51 dBTP。
+两个 `vault/grasp_blast_*` 反射声位于爆心两侧各 78 格，使用不同延时、变速与频带，时长均为 7.40 秒。爆炸混音保留完整主声的峰值，并将反射适度衰减，为各事件叠加留出余量。
 
 ## 空间与方位
 

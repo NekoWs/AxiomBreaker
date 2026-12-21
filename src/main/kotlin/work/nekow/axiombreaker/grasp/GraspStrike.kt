@@ -1,5 +1,6 @@
 package work.nekow.axiombreaker.grasp
 
+import net.minecraft.core.BlockPos
 import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon
@@ -13,37 +14,57 @@ import work.nekow.axiombreaker.Targeting
 import kotlin.math.sqrt
 
 internal object GraspStrike {
-    fun fire(grip: GraspGrip, amount: Int) {
+    data class Target(val end: Vec3, val block: BlockPos?)
+
+    fun aim(grip: GraspGrip): Target? {
         val player = grip.player
         val level = grip.level
-        if (!grip.valid()) return
         val mark = grip.mark
-        val start = Grasp.core(grip.focus, amount, mark.total)
         val eye = player.eyePosition
         val hit = Grasp.ray(player, Grasp.REACH, mark.cells.keys)
         var end = hit.location
-        var impact = hit.type == HitResult.Type.BLOCK
+        var block = hit.blockPos.takeIf { hit.type == HitResult.Type.BLOCK }
         // The crosshair, not the line from the lifted core, chooses the target.
         for (part in level.getEntities(player, AABB(eye, end).inflate(1.0)) { it.isPickable }) {
             val target = Targeting.owner(part) ?: continue
             if (!Targeting.eligible(player, target) || !grip.sight.valid(part.blockPosition())) continue
             val box = part.boundingBox.inflate(.15)
             end = if (box.contains(eye)) eye else box.clip(eye, end).orElse(null) ?: continue
-            impact = true
+            block = part.blockPosition()
         }
-        val shot = GraspShot(player.uuid, start, end, amount, impact)
+        if (block != null && !grip.sight.valid(block)) return null
+        return Target(end, block)
+    }
+
+    fun fire(grip: GraspGrip, amount: Int, target: Target) {
+        val player = grip.player
+        val level = grip.level
+        val start = grip.focus
+        val end = target.end
+        val shot = GraspShot(player.uuid, start, end, amount, target.block != null)
+        GraspExcavation.submit(grip, end, Grasp.blastRadius(amount), shot, target.block)
         for (viewer in level.players()) {
             if (viewer === player || viewer.position().distanceToSqr(end) < 384.0 * 384.0 ||
                 viewer.position().distanceToSqr(start) < 192.0 * 192.0)
                 PacketDistributor.sendToPlayer(viewer, shot)
         }
+    }
+
+    /** The entity list is sampled when the shell implodes. The target point
+     * was locked on release and never follows a moving victim. */
+    fun detonate(grip: GraspGrip, shot: GraspShot, valid: () -> Boolean) {
+        val player = grip.player
+        val level = grip.level
+        val amount = shot.amount
+        val start = shot.core
+        val end = shot.end
         val power = Grasp.power(amount)
         val radius = Grasp.blastRadius(amount) * 1.12
         val width = .85 + 1.65 * power
         val source = level.damageSources().indirectMagic(player, player)
         val hitIds = mutableSetOf<Int>()
         for (part in level.getEntities(player, AABB(start, end).inflate(radius)) { it.isPickable }) {
-            if (!grip.valid()) break
+            if (!valid()) break
             val target = Targeting.owner(part) ?: continue
             val box = part.boundingBox
             val beam = box.inflate(width)
@@ -68,6 +89,5 @@ internal object GraspStrike {
             target.needsSync = true
             if (target is ServerPlayer) target.connection.send(ClientboundSetEntityMotionPacket(target))
         }
-        if (impact && grip.valid()) GraspTerrain.crater(grip, end, amount)
     }
 }

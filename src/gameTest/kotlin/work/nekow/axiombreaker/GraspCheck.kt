@@ -99,7 +99,8 @@ object GraspCheck {
                     if (phase == GraspSignal.Phase.LIFT) 22f else 0f,
                     if (phase == GraspSignal.Phase.LIFT) 21.0 else .0,
                     if (phase == GraspSignal.Phase.CHARGE) 17 else 0,
-                    if (phase == GraspSignal.Phase.CHARGE) Vec3(1.0, 2.0, -8.0) else Vec3.ZERO)
+                    if (phase == GraspSignal.Phase.CHARGE) Vec3(1.0, 2.0, -8.0) else Vec3.ZERO,
+                    if (phase == GraspSignal.Phase.CHARGE) cells.size / 2 else cells.size)
                 GraspSignal.codec.encode(buf, signal)
                 check(buf.readableBytes() < 1_048_576)
                 val decoded = GraspSignal.codec.decode(buf)
@@ -135,9 +136,13 @@ object GraspCheck {
             val denied = GraspDenied(23)
             GraspDenied.codec.encode(buf, denied)
             check(GraspDenied.codec.decode(buf) == denied && !buf.isReadable)
-            for (radius in Grasp.radii) {
-                GraspScale.codec.encode(buf, GraspScale(radius))
-                check(GraspScale.codec.decode(buf).radius == radius && !buf.isReadable)
+            val ready = GraspReady(owner, 217)
+            GraspReady.codec.encode(buf, ready)
+            check(GraspReady.codec.decode(buf) == ready && !buf.isReadable)
+            for (radius in Grasp.radii) for (share in Grasp.shares) {
+                val scale = GraspScale(radius, share)
+                GraspScale.codec.encode(buf, scale)
+                check(GraspScale.codec.decode(buf) == scale && !buf.isReadable)
             }
         } finally {
             buf.release()
@@ -155,26 +160,57 @@ object GraspCheck {
             """{"anchor":[-140,84,94],"lift":14,"total":1,"blocks":[{"pos":[-140,84,94],"state":$stone}]}""")
         val legacy = GraspMark.codec.parse(JsonOps.INSTANCE, old).getOrThrow()
         check(legacy.radius == 4 && legacy.cells[anchor]?.block === Blocks.STONE)
-        val volume = 65 * 65 * 65
-        check(Grasp.converted(2, volume, volume) == 0 && Grasp.converted(8, volume, volume) == 1)
+        val oldWide = GraspMark(anchor, 14, 2, linkedMapOf(
+            anchor.offset(32, -64, 32) to Blocks.STONE.defaultBlockState(),
+            anchor.offset(-32, 0, -32) to Blocks.STONE.defaultBlockState()), 32)
+        val oldWideJson = GraspMark.codec.encodeStart(JsonOps.INSTANCE, oldWide).getOrThrow().asJsonObject
+        oldWideJson.remove("edge") // The old compact format contained radius but no edge.
+        val oldWideDecoded = GraspMark.codec.parse(JsonOps.INSTANCE, oldWideJson).getOrThrow()
+        check(oldWideDecoded.edge == 65 && oldWideDecoded.cells == oldWide.cells)
+        val volume = 32 * 32 * 32
+        check(Grasp.converted(2, volume, volume) == 0 && Grasp.converted(8, volume, volume) in 2 until volume)
+        check(Grasp.converted(46, volume, volume) == volume)
+        check(Grasp.edge(16) == 32 && Grasp.radii.last() == 16)
+        check(GraspExcavation.contains(0.0, 0.0, 0.0, 16.0))
+        val rim = (0 until 64).map {
+            val a = it * Math.PI / 32.0
+            GraspExcavation.contains(14.4 * kotlin.math.cos(a), 0.0, 14.4 * kotlin.math.sin(a), 16.0)
+        }
+        check(rim.any { it } && rim.any { !it })
         check(Grasp.converted(Grasp.DRAW, volume, volume) == volume && Grasp.converted(Grasp.DRAW, volume, 17) == 17)
         check((0..Grasp.DRAW).map { Grasp.converted(it, volume, volume) }.zipWithNext().all { (a,b) -> a <= b })
         check(Grasp.blastRadius(1) == 16.0 && Grasp.blastRadius(volume) == 128.0)
         check(Grasp.power(1) == .24 && Grasp.power(volume) == 1.0)
         check(Grasp.height(12f, -88f, 8.0, Grasp.RISE) == 128.0)
         check(Grasp.height(18f, 18f, 23.0, 32) == .0)
+        check(Grasp.height(20f, 6f, 12.0, 128) == 32.0)
+        check(Grasp.height(20f, -8f, 112.0, 128) == 128.0)
+        check(Grasp.height(-76f, -90f, 12.0, 128) == 128.0)
+        check(Grasp.height(20f, 5f, 24.0, 128) - 32.0 > 32.0 - Grasp.height(20f, 7f, 24.0, 128))
         check(Grasp.height(18f, -90f, 23.0, 32) == 32.0)
-        check(Grasp.height(90f, 88f, 5.0, 32) > 1.0)
+        check(Grasp.height(90f, 88f, 5.0, 32) > .5)
         val lower = Blocks.OAK_DOOR.defaultBlockState()
         val door = mapOf(anchor to lower, anchor.above() to
             lower.setValue(BlockStateProperties.DOUBLE_BLOCK_HALF, DoubleBlockHalf.UPPER))
         val order = Grasp.order(anchor, door)
-        check(Grasp.portion(5, 2, order, door) == 0 && Grasp.portion(Grasp.DRAW, 2, order, door) == 2)
+        check(Grasp.quota(0, order, door) == 2)
+        check(Grasp.portion(2, 2, order, door) == 0 && Grasp.portion(46, 2, order, door) == 2)
+        val clustered = (0..63).associate {
+            anchor.offset(it % 8 - 4, -3, it / 8 - 4) to Blocks.STONE.defaultBlockState()
+        }.toMutableMap()
+        val base = anchor.offset(-1, -1, 0)
+        clustered[base.below()] = Blocks.STONE.defaultBlockState()
+        clustered[base] = lower
+        clustered[base.above()] = door.getValue(anchor.above())
+        val grouped = Grasp.order(anchor, clustered, eye = Vec3.atLowerCornerOf(anchor.above(30)))
+        check(grouped.size == clustered.size && grouped.toSet() == clustered.keys)
+        check(grouped.indexOf(base.above()) == grouped.indexOf(base) + 1)
+        check(Grasp.shares.none { Grasp.quota(it, grouped, clustered) == grouped.indexOf(base.above()) })
     }
 
     /** The sparse fixture exercises the full footprint, depth, maximum
      * displacement, packet, and return shot without slowing down normal CI.
-     * Set AXIOM_GRASP_DENSE=1 to fill and move all 274,625 blocks, or
+     * Set AXIOM_GRASP_DENSE=1 to fill and move all 32,768 blocks, or
      * water to put a lake and a waterlogged shelf across the top. */
     private fun mountain(helper: GameTestHelper) {
         val level = helper.level
@@ -200,8 +236,8 @@ object GraspCheck {
             p.y == a.y - 12 -> shelf
             else -> stone
         }
-        val points = BlockPos.betweenClosed(a.offset(-32,-64,-32), a.offset(32,0,32))
-            .asSequence().filter { dense || it.y == a.y || it == a.below(64) }.map { it.immutable() }.toList()
+        val points = BlockPos.betweenClosed(a.offset(-16,-31,-16), a.offset(15,0,15))
+            .asSequence().filter { dense || it.y == a.y || it == a.below(31) }.map { it.immutable() }.toList()
         val positions = points.flatMap { listOf(it, it.above(128)) }
         val focus = Vec3.atCenterOf(a)
         val vetoAt = a.east(12)
@@ -225,12 +261,13 @@ object GraspCheck {
         level.gameRules.set(rule,true,level.server)
         NeoForge.EVENT_BUS.addListener(BreakBlockEvent::class.java, veto)
         try {
+            GraspStaff.scale(player, 16, 100)
             for (p in points) level.setBlock(p, material(p), 2 or 16)
             val t0 = System.nanoTime()
             check(staff.use(level,player,hand).consumesAction() && player.isUsingItem) {
                 val sight = RiftSight(player)
                 val chunks = (-2..2).flatMap { x -> (-2..2).map { z -> a.offset(x*16,0,z*16) } }
-                "Cannot select 65 at $a, hit=${Grasp.ray(player, Grasp.RANGE).blockPos}, unavailable=" +
+                "Cannot select 32 at $a, hit=${Grasp.ray(player, Grasp.RANGE).blockPos}, unavailable=" +
                     chunks.filterNot(sight::valid).map { level.getChunkAt(it).fullStatus }
             }
             val t1 = System.nanoTime()
@@ -238,12 +275,12 @@ object GraspCheck {
             player.releaseUsingItem()
             val t2 = System.nanoTime()
             val mark = checkNotNull(data[player.uuid]) { "Maximum lift failed at $a" }
-            check(mark.anchor == a.above(128) && mark.cells.size == points.size && mark.radius == 32)
+            check(mark.anchor == a.above(128) && mark.cells.size == points.size && mark.radius == 16 && mark.edge == 32)
             check(points.all { level.getBlockState(it).isAir && level.getBlockState(it.above(128)) === material(it) })
             val ops = net.minecraft.nbt.NbtOps.INSTANCE
             val saved = GraspMark.codec.encodeStart(ops, mark).getOrThrow()
             val loaded = GraspMark.codec.parse(ops, saved).getOrThrow()
-            check(loaded.radius == 32 && loaded.lift == 128 && loaded.cells == mark.cells)
+            check(loaded.radius == 16 && loaded.edge == 32 && loaded.lift == 128 && loaded.cells == mark.cells)
             val held = GraspGrip(player, hand, staff, RiftSight(player), mark, .0)
             check(staff.use(level,player,hand).consumesAction() && player.isUsingItem)
             LivingEntity::class.java.getDeclaredField("useItemRemaining").apply { isAccessible = true }
@@ -253,10 +290,31 @@ object GraspCheck {
             player.releaseUsingItem()
             val t4 = System.nanoTime()
             check(data[player.uuid] == null && positions.all { level.getBlockState(it).isAir })
+            GraspExcavation.advance(level, level.gameTime + 30L)
             val heap = java.lang.management.ManagementFactory.getMemoryPoolMXBeans()
                 .filter { it.type == java.lang.management.MemoryType.HEAP }.sumOf { it.peakUsage.used } shr 20
             println("AXIOM_GRASP cells=${points.size} wet=$wet selectMs=${(t1-t0)/1e6} liftMs=${(t2-t1)/1e6} consumeMs=${(t4-t3)/1e6} heapPoolPeaksMiB=$heap")
 
+            // A shot must not collect a same-state rebuild between the throw
+            // and implosion, even for a single unit with no section queue.
+            val single = GraspShot(player.uuid, focus.add(.0, 30.0, .0), focus, 1, true)
+            val due = level.gameTime + Grasp.flight(single.core, focus) + Grasp.IMPLODE
+            level.setBlockAndUpdate(a, stone)
+            level.setBlockAndUpdate(a.east(), stone)
+            GraspExcavation.submit(held, focus, 16.0, single)
+            level.setBlockAndUpdate(a.east(), air)
+            level.setBlockAndUpdate(a.east(), stone)
+            GraspExcavation.advance(level, due - 1)
+            check(level.getBlockState(a) === stone)
+            GraspExcavation.advance(level, due)
+            check(level.getBlockState(a).isAir && level.getBlockState(a.east()) === stone)
+            GraspExcavation.submit(held, focus, 16.0, single)
+            level.gameRules.set(rule, false, level.server)
+            GraspExcavation.advance(level, due)
+            level.gameRules.set(rule, true, level.server)
+            GraspExcavation.advance(level, due + 1)
+            check(level.getBlockState(a.east()) === stone)
+            level.setBlockAndUpdate(a.east(), air)
             protect = true
             for (p in listOf(a, vetoAt, a.west(24))) level.setBlockAndUpdate(p, stone)
             GraspExcavation.submit(held, focus, 19.0)
@@ -300,7 +358,7 @@ object GraspCheck {
         val data = GraspData.get(level)
         val root = BlockPos.containing(helper.absoluteVec(Vec3(.5, .0, .5)))
         val a = BlockPos((root.x and -16) + 8, level.maxY - 50, (root.z and -16) + 8)
-        val height = Grasp.height(90f, 65f, 5.0, Grasp.RISE).roundToInt()
+        val height = 14
         val above = a.above(height)
         val water = Blocks.WATER.defaultBlockState()
         val air = Blocks.AIR.defaultBlockState()
@@ -353,8 +411,15 @@ object GraspCheck {
             for ((p, state) in samples) level.setBlock(p, state, 2 or 16)
             check(Grasp.ray(player, Grasp.RANGE, water = true).blockPos == a)
             check(Grasp.ray(player, Grasp.REACH).blockPos != a)
+            val (selection, lever) = checkNotNull(GraspTerrain.select(player, RiftSight(player), data, 4))
             check(staff.use(level, player, hand).consumesAction())
-            player.xRot = 65f
+            var lo = -90f
+            var hi = 90f
+            repeat(24) {
+                val mid = (lo + hi) / 2
+                if (Grasp.height(90f, mid, lever, selection.lift, selection.clearance) > height) lo = mid else hi = mid
+            }
+            player.xRot = hi
             player.releaseUsingItem()
             val mark = checkNotNull(data[player.uuid])
             check(mark.anchor == above && mark.cells == samples.mapKeys { it.key.above(height) })
@@ -372,11 +437,14 @@ object GraspCheck {
             data[player.uuid] = GraspMark.codec.parse(ops, saved).getOrThrow()
             val order = Grasp.order(above, mark.cells, level)
             check(order.indexOf(lily.above(height + 1)) < order.indexOf(lily.above(height)))
+            GraspStaff.scale(player, 4, 0)
             check(staff.use(level, player, hand).consumesAction())
             LivingEntity::class.java.getDeclaredField("useItemRemaining").apply { isAccessible = true }
-                .setInt(player, Grasp.HOLD - 5)
+                .setInt(player, Grasp.HOLD - Grasp.DRAW)
             player.xRot = -90f
             player.releaseUsingItem()
+            GraspExcavation.advance(level, level.gameTime + 30L)
+            GraspStaff.scale(player, 4, 100)
             check(data[player.uuid]?.cells?.size == samples.size - 1 && level.getBlockState(above.below(2)).isAir)
             repeat(12) { player.cooldowns.tick() }
             player.isShiftKeyDown = true
@@ -436,18 +504,21 @@ object GraspCheck {
         val conflict = anchor.above(14)
         val cactus = anchor.offset(3,14,0)
         val ground = BlockPos.containing(eye).north(15).below(2)
-        val stalk = ground.offset(4, 3, 3)
-        val flower = ground.offset(-4, 4, 3)
+        val stalk = ground.offset(3, 1, 2)
+        val flower = ground.offset(-3, 2, 2)
         val rim = listOf(ground, stalk.below(), stalk, stalk.above(), flower.below(), flower)
         val original = (possible + chest + cactus + cactus.below() + rim).associateWith(level::getBlockState)
         check(original.values.all { it.isAir })
         val initialPitch = Math.toDegrees(atan(6.0/21.0)).toFloat()
+        var liftLever = 21.0
+        var liftDepth = 9
+        var liftLimit = Grasp.RISE
         fun pitch(height: Int): Float {
             var low = -90f
             var high = initialPitch
             repeat(23) {
                 val current = (low + high) / 2
-                if (Grasp.height(initialPitch, current, 21.0, Grasp.RISE) > height) low = current else high = current
+                if (Grasp.height(initialPitch, current, liftLever, liftLimit, liftDepth) > height) low = current else high = current
             }
             return high
         }
@@ -460,12 +531,21 @@ object GraspCheck {
             remaining.setInt(player, Grasp.HOLD - ticks)
         }
         fun begin(select: Boolean = true) {
-            if (select) aim(0f,initialPitch)
+            if (select) {
+                aim(0f,initialPitch)
+                val (mark, lever) = checkNotNull(GraspTerrain.select(player, RiftSight(player), data, 4))
+                liftLever = lever
+                liftDepth = mark.clearance
+                liftLimit = mark.lift
+            }
             check(staff.use(level,player,hand).consumesAction() && player.isUsingItem)
         }
-        fun release() {
+        fun release(settle: Boolean = true) {
             player.releaseUsingItem()
             check(!player.isUsingItem)
+            if (settle) {
+                GraspExcavation.advance(level, level.gameTime + 30L)
+            }
         }
         fun cooldown() {
             check(staff.use(level,player,hand) == InteractionResult.FAIL && !player.isUsingItem)
@@ -486,6 +566,7 @@ object GraspCheck {
             return mark
         }
         fun reset(single: Boolean = false) {
+            GraspStaff.scale(player, 4, 100)
             data[player.uuid] = null
             for (p in possible) level.setBlockAndUpdate(p, Blocks.AIR.defaultBlockState())
             for ((p,state) in samples) if (!single || p == anchor) level.setBlockAndUpdate(p,state)
@@ -650,7 +731,7 @@ object GraspCheck {
             release()
             val lifted = placed(14)
             val expectedOrder = Grasp.order(lifted.anchor,lifted.cells)
-            val consumed = Grasp.converted(31,lifted.total,lifted.cells.size)
+            val consumed = Grasp.quota(50, expectedOrder, lifted.cells)
             check(consumed in 2 until lifted.total)
             check(expectedOrder.zipWithNext().all { (a,b) -> a.y <= b.y })
             // Interrupting a preview has no material cost or cooldown.
@@ -659,10 +740,17 @@ object GraspCheck {
             player.stopUsingItem()
             placed(14)
             check(!player.cooldowns.isOnCooldown(staff))
+            GraspStaff.scale(player, 4, 50)
+            begin(false)
+            hold(Grasp.DRAW - 1)
+            aim(180f,-15f)
+            release()
+            placed(14)
+            check(!player.cooldowns.isOnCooldown(staff))
             breakVeto = expectedOrder[consumed - 1]
             broke = false
             begin(false)
-            hold(31)
+            hold(Grasp.DRAW)
             aim(180f,-15f)
             release()
             check(broke)
@@ -670,7 +758,7 @@ object GraspCheck {
             check(!player.cooldowns.isOnCooldown(staff))
             breakVeto = null
             begin(false)
-            hold(31)
+            hold(Grasp.DRAW)
             aim(180f,-15f)
             release()
             val partial = checkNotNull(data[player.uuid])
@@ -679,6 +767,7 @@ object GraspCheck {
             check(partial.cells.all { (p,s) -> level.getBlockState(p) === s })
             val survivor = partial.cells.toMap()
             cooldown()
+            GraspStaff.scale(player, 4, 100)
             begin(false)
             hold(Grasp.DRAW)
             aim(180f,-15f)
@@ -697,7 +786,7 @@ object GraspCheck {
             release()
             check(data[player.uuid] === one && one.cells.size == 1)
             begin(false)
-            hold(5)
+            hold(Grasp.DRAW)
             aim(180f,-15f)
             release()
             check(data[player.uuid] == null && level.getBlockState(anchor.above(14)).isAir)
@@ -727,9 +816,13 @@ object GraspCheck {
                     broke = false
                     breakVeto = if (protected) stalk.above() else null
                     begin(false)
-                    hold(5)
+                    hold(Grasp.DRAW)
                     aim(180f, 0f)
-                    release()
+                    release(settle = false)
+                    check(target.isAlive && target.health == hp)
+                    GraspExcavation.advance(level, level.gameTime + Grasp.IMPLODE)
+                    check(target.isAlive && target.health == hp)
+                    GraspExcavation.advance(level, level.gameTime + 30L)
                     check(hp > 0 && !target.isAlive) { "Unexpected one-block damage: ${hp - target.health}" }
                     check(data[player.uuid] == null)
                     if (protected) check(broke && expected.all { (p, s) -> level.getBlockState(p) === s })
@@ -826,8 +919,9 @@ object GraspCheck {
             release()
             val turf = anchor.above(14)
             check(data[player.uuid]?.cells?.size == 2)
+            GraspStaff.scale(player, 4, 0)
             begin(false)
-            hold(5)
+            hold(Grasp.DRAW)
             aim(180f,-15f)
             release()
             check(level.getBlockState(turf.above()).isAir && data[player.uuid]?.cells?.keys == setOf(turf))
