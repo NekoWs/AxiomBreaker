@@ -32,9 +32,12 @@ internal class SlipPlane(val cut: RiftPlane) {
         if (Vec3.atCenterOf(pos).subtract(cut.eye).dot(normal) >= underside) step else opposite
 
     // Extrude the fan along the normal to keep roofs over their walls.
-    fun includes(pos: BlockPos): Boolean {
+    fun includes(pos: BlockPos, aboveContact: Boolean = false): Boolean {
         val d = Vec3.atCenterOf(pos).subtract(cut.eye)
         if (abs(d.dot(normal)) > 96.0) return false
+        // Looking down can project the top of a wall behind the eye.
+        // Keep it with its already intersected base, within both limits.
+        if (aboveContact && d.y <= 96.0) return true
         val z = d.dot(cut.forward)
         val x = d.dot(cut.along)
         return z >= RiftPlane.NEAR - .004 && abs(x) <= z * RiftPlane.SPREAD + .004 &&

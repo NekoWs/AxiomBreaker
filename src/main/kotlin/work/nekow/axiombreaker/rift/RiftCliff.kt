@@ -4,7 +4,7 @@ import net.minecraft.core.BlockPos
 import net.minecraft.world.phys.Vec3
 import kotlin.math.*
 
-/** An oblique blade meeting the ground leaves one upright scarp. Lock
+/** An oblique blade meeting the ground leaves a sloping scarp. Lock
  * the strike to the contact elevation: following every surface height
  * independently would bend the line around roofs and skip terrain steps. */
 internal object RiftCliff {
@@ -51,8 +51,11 @@ internal object RiftCliff {
     fun trace(cut: RiftPlane, surface: (Int, Int) -> Int?, emit: (BlockPos, Int) -> Unit): Boolean {
         val n = if (cut.normal.y < 0) cut.normal.reverse() else cut.normal
         val h = hypot(n.x, n.z)
-        if (n.y < .12 || h < .025) return false
+        if (!cut.sweepsGround || h < .025) return false
         val hit = contact(cut, surface) ?: return false
+        // The exposed face runs farther along a shallow swing. Looking
+        // down steeply brings it close to vertical without an overhang.
+        val incline = ((cut.pitch - 6.0) / 62.0).coerceIn(0.0, 1.0)
         // The horizontal component of the upward normal points downhill.
         // March along the dominant tangent axis so every x/z is unique.
         val ux = n.x / h
@@ -82,19 +85,18 @@ internal object RiftCliff {
                 // Spend most of the volume near the impact, then narrow
                 // the distant wings without truncating the centre line.
                 val strength = 1.0 / (1.0 + t * t / 1444.0)
-                val width = 3.5 + 13.5 * strength + .7 * sin(t * .19)
-                val lip = -.21 * width + .6 * sin(t * .10) + .32 * sin(t * .47)
+                val run = (1.5 + 11.5 * (1.0 - incline)) * strength
+                val width = 3.5 + 12.0 * strength + .54 * run + .7 * sin(t * .19)
+                val lip = -.18 * width + .6 * sin(t * .10) + .32 * sin(t * .47)
                 val f = (d - lip) / width
                 if (f !in 0.0..1.0) continue
                 val y = surface(x, z) ?: continue
-                // A broken shelf on the near side gives way to a deep
-                // floor. The opposite wall rises sheer all the way up.
+                // Carve the incline from the surface down so no shelf
+                // of earth is left hanging above the cut.
                 val relief = 16.0 + 27.0 * strength + 2.2 * sin(t * .16) + 1.1 * sin(t * .53)
-                val profile = when {
-                    f < .16 -> .32
-                    f < .30 -> .64
-                    else -> 1.0 - .09 * abs(f - .65)
-                }
+                val near = .26 + 2.3 * f
+                val far = .05 + (1.0 - f) * width / max(1.0, run)
+                val profile = minOf(near, far, 1.0)
                 // Keep the bottom below the contact level even where a
                 // building or a rise in the land elevates the height map.
                 val height = (y + 1 - floor(hit.y).toInt()).coerceIn(0, 48)

@@ -1,5 +1,6 @@
 package work.nekow.axiombreaker.rift
 
+import com.mojang.blaze3d.platform.InputConstants
 import com.mojang.logging.LogUtils
 import net.minecraft.client.Minecraft
 import net.minecraft.client.resources.sounds.AbstractTickableSoundInstance
@@ -37,6 +38,7 @@ internal object RiftClient {
     private var contactStroke = 0
     private var sequence = 0
     private var waitForKeyUp = false
+    private var press: Press? = null
     private var lastImpact = -1000L
     private var serial = 0L
     private var recoil: Recoil? = null
@@ -256,6 +258,37 @@ internal object RiftClient {
         }
     }
 
+    // A whole flick can fit between two polls of the use mapping. Keep
+    // the press direction only until vanilla consumes this tick's clicks.
+    private class Press(val player: Player) {
+        val staff = if (player.mainHandItem.item is RiftStaff) player.mainHandItem else player.offhandItem
+        val slot = player.inventory.selectedSlot
+        val yaw = player.yRot
+        val pitch = player.xRot
+    }
+
+    private fun rememberPress(mc: Minecraft) {
+        val player = mc.player ?: return
+        if (!mc.options.keyUse.isDown || mc.gui.screen() != null || mc.gui.overlay() != null ||
+            player.isUsingItem || player.isSpectator || waitForKeyUp) return
+        if (player.mainHandItem.item is RiftStaff || player.offhandItem.item is RiftStaff)
+            press = Press(player)
+    }
+
+    @JvmStatic @SubscribeEvent
+    fun mouse(event: InputEvent.MouseButton.Post) {
+        if (event.action != InputConstants.PRESS) return
+        val mc = Minecraft.getInstance()
+        if (mc.options.keyUse.matches(InputConstants.Type.MOUSE.getOrCreate(event.button))) rememberPress(mc)
+    }
+
+    @JvmStatic @SubscribeEvent
+    fun key(event: InputEvent.Key) {
+        if (event.action != InputConstants.PRESS) return
+        val mc = Minecraft.getInstance()
+        if (mc.options.keyUse.matches(event.keyEvent)) rememberPress(mc)
+    }
+
     // Always use the packet that carries both angles. A nearby interactable
     // entity or door must not steal the initial stroke.
     @JvmStatic @SubscribeEvent
@@ -267,7 +300,23 @@ internal object RiftClient {
         event.setSwingHand(false)
         event.isCanceled = true
         if (waitForKeyUp || player.isUsingItem) return
-        mc.gameMode?.useItem(player, event.hand)
+        val start = press
+        press = null
+        if (start != null && start.player === player && start.slot == player.inventory.selectedSlot &&
+            start.staff === player.getItemInHand(event.hand)) {
+            // Both prediction and ServerboundUseItemPacket sample the same
+            // yaw/pitch synchronously. Restore the real aim before rendering.
+            val yaw = player.yRot
+            val pitch = player.xRot
+            try {
+                player.yRot = start.yaw
+                player.xRot = start.pitch
+                mc.gameMode?.useItem(player, event.hand)
+            } finally {
+                player.yRot = yaw
+                player.xRot = pitch
+            }
+        } else mc.gameMode?.useItem(player, event.hand)
         // useItem sends the vanilla packet after local prediction. Bind the
         // preview only after that packet, never before the server sees it.
         val grip = grips[player.id] ?: return
@@ -297,6 +346,7 @@ internal object RiftClient {
 
     @JvmStatic @SubscribeEvent
     fun tick(event: ClientTickEvent.Post) {
+        press = null
         val mc = Minecraft.getInstance()
         if (mc.level == null || (recoil?.age ?: .0) > .9) recoil = null
         if (grips.isEmpty()) return

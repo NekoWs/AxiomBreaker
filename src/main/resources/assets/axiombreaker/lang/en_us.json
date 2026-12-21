@@ -3,7 +3,7 @@
   "item.axiombreaker.rift.draw": "Hold %s to draw a line. Release to cleave.",
   "item.axiombreaker.rift.cancel": "Aim back at the starting point to cancel.",
   "gamerule.axiombreaker.rift_break_blocks": "Rift breaks terrain",
-  "gamerule.axiombreaker.rift_break_blocks.description": "Allow Rift to shift each side of a cut by about 12 blocks and carve trenches up to 16 blocks deep. Removed blocks drop no items. Disabling this rule will not restore the world.",
+  "gamerule.axiombreaker.rift_break_blocks.description": "Allow Rift to shift mountains and buildings along the cut and carve cliffs or ravines into the ground. Disabling this rule will not restore the world.",
   "subtitles.axiombreaker.rift_pin": "Star rings",
   "subtitles.axiombreaker.rift_tension": "Filaments tighten",
   "subtitles.axiombreaker.rift_snap": "Filament snaps",

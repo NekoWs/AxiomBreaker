@@ -100,6 +100,8 @@ object RiftCheck {
         check(RiftPlane.between(eye, Vec3.ZERO, b) == null)
         check(RiftPlane.between(eye, a, a.reverse()) == null)
         check(RiftPlane.between(eye, a, Vec3(-.24, .0, 1.0)) == null)
+        check(RiftPlane.between(eye, Entity.calculateViewVector(0f, 0f),
+            Entity.calculateViewVector(0f, 1.25f)) != null)
         fun cells(p: RiftPlane): Set<BlockPos> {
             val positions = mutableSetOf<BlockPos>()
             RiftTerrain.visit(p) { pos -> check(positions.add(pos)) }
@@ -151,6 +153,19 @@ object RiftCheck {
         }
         for (blade in listOf(horizontal, vertical))
             check(scarp(blade) { _, _ -> 121 }.isEmpty())
+        fun swipe(start: Float, end: Float, yaw: Float = 35f) = RiftPlane.between(eye,
+            Entity.calculateViewVector(start, yaw), Entity.calculateViewVector(end, -yaw), 80.0)!!
+        for (blade in listOf(swipe(-8f, 8f), swipe(8f, -8f), swipe(-3f, 20f),
+            swipe(-1f, 2f), swipe(4f, 4f, 75f))) {
+            check(scarp(blade) { _, _ -> 121 }.isEmpty()) { "A level or cross-horizon sweep dug a cliff" }
+        }
+        val shallow = scarp(swipe(12f, 12f)) { _, _ -> 121 }
+        check(shallow == scarp(swipe(12f, 12f, -35f)) { _, _ -> 121 })
+        val steep = scarp(swipe(58f, 58f)) { _, _ -> 121 }
+        fun ramp(shape: Map<BlockPos, Int>) = shape.filterKeys { it.x == 2 }.values.count { it in 8..30 }
+        check(shallow.values.max() >= 38 && steep.values.max() >= 38 && ramp(shallow) >= ramp(steep) + 3) {
+            "The ground face did not steepen with pitch"
+        }
         check(scarp(tilted) { _, _ -> null }.isEmpty())
         val hill = { x: Int, z: Int -> if (z >= 5) 126 + x / 5 else 121 }
         val uphill = scarp(tilted, hill)
@@ -1096,6 +1111,7 @@ object RiftCheck {
                 put(base.offset(x, 1, z), Blocks.SNOW.defaultBlockState())
             }
             put(base.offset(9, -5, 13), Blocks.BEDROCK.defaultBlockState())
+            put(base.offset(-9, 10, 12), Blocks.BRICKS.defaultBlockState())
             // A small masonry building over the expected incision.
             for (x in -3..3) for (z in 12..16) for (y in 1..4) {
                 if (x == -3 || x == 3 || z == 12 || z == 16 || y == 4)
@@ -1107,7 +1123,13 @@ object RiftCheck {
             player.gameMode.changeGameModeForPlayer(GameType.SURVIVAL)
             player.setItemInHand(InteractionHand.MAIN_HAND, stack)
             level.gameRules.set(rule, true, level.server)
-            for ((pos, state) in terrain) level.setBlockAndUpdate(pos, state)
+            for ((pos, state) in terrain) if (pos.y <= base.y) level.setBlockAndUpdate(pos, state)
+            val diagonal = RiftPlane.between(player.eyePosition,
+                Entity.calculateViewVector(-3f, 35f), Entity.calculateViewVector(20f, -35f))!!
+            val graze = checkNotNull(RiftTerrain.plan(player, diagonal, stack)) { "Diagonal missed bare ground" }
+            check(!graze.cliff && graze.rows.isEmpty() && graze.faults.any { it.size >= 10 } &&
+                graze.faults.all { it.size <= 16 }) { "Grazing slash should leave only a narrow fault" }
+            for ((pos, state) in terrain) if (pos.y > base.y) level.setBlockAndUpdate(pos, state)
             val sight = RiftSight(player)
             check(terrain.keys.all(sight::valid)) {
                 "Cliff fixture outside the tracked area: " + terrain.keys.first { !sight.valid(it) }.subtract(base)
@@ -1115,6 +1137,51 @@ object RiftCheck {
 
             val plane = RiftPlane.between(player.eyePosition,
                 Entity.calculateViewVector(12f, 36f), Entity.calculateViewVector(12f, -36f))!!
+            val nearWall = (1..11).map { base.offset(0, it, 5) }
+            check(nearWall.all { level.getBlockState(it).isAir }) { "Steep cut fixture overlaps terrain" }
+            try {
+                for (pos in nearWall) level.setBlockAndUpdate(pos, Blocks.STONE.defaultBlockState())
+                val plunge = RiftPlane.between(player.eyePosition,
+                    Entity.calculateViewVector(85f, 36f), Entity.calculateViewVector(85f, -36f))!!
+                val steep = checkNotNull(RiftTerrain.plan(player, plunge, stack))
+                val preview = checkNotNull(RiftPreview.forViewer(steep, player))
+                check(steep.cliff && nearWall.all {
+                    it.asLong() in preview.air && it.offset(steep.plane.stepAt(it)).asLong() in preview.forward
+                }) { "A steep ground sweep detached a ridge from its base" }
+            } finally {
+                for (pos in nearWall) level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState())
+            }
+            val ridge = buildList {
+                for (x in -4..3) for (z in 8..11) for (y in 1..11) add(base.offset(x, y, z))
+            }
+            check(ridge.all { level.getBlockState(it).isAir }) { "Ridge fixture overlaps terrain" }
+            try {
+                for (pos in ridge) level.setBlockAndUpdate(pos, Blocks.STONE.defaultBlockState())
+                val mixed = checkNotNull(RiftTerrain.plan(player, plane, stack))
+                val both = checkNotNull(RiftPreview.forViewer(mixed, player))
+                val crest = base.offset(0, 9, 10)
+                val destination = crest.offset(mixed.plane.stepAt(crest))
+                check(crest.asLong() in both.air && destination.asLong() in both.forward) { "No ridge displacement" }
+                check(base.offset(0, 0, 10).asLong() !in both.air &&
+                    base.offset(-9, -10, 12).asLong() in both.air) { "Failed to separate the ridge from the plain" }
+                val edits = both.air + both.forward + both.backward
+                check(edits.toSet().size == edits.size) { "Overlapping ground and ridge edits" }
+                val arrivals = (both.forward + both.backward).map { BlockPos.of(it) }
+                check(arrivals.all { level.getBlockState(it).isAir }) { "Unexpected ridge landing" }
+                try {
+                    RiftTerrain.submit(level, mixed, true)
+                    repeat(64) { RiftTerrain.advance(level) }
+                    check(!mixed.busy && both.air.all { level.getBlockState(BlockPos.of(it)).isAir } &&
+                        arrivals.all { level.getBlockState(it).`is`(Blocks.STONE) }) { "Mixed preview and cut differed" }
+                    println("Rift mixed: ${arrivals.size} ridge arrivals, ${both.air.size} clearances")
+                } finally {
+                    RiftTerrain.cancel(player)
+                    for (pos in arrivals) level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState())
+                    for ((pos, state) in terrain) level.setBlockAndUpdate(pos, state)
+                }
+            } finally {
+                for (pos in ridge) level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState())
+            }
             val plan = checkNotNull(RiftTerrain.plan(player, plane, stack))
             val preview = checkNotNull(RiftPreview.forViewer(plan, player))
             check(preview.forward.isEmpty() && preview.backward.isEmpty()) { "Cliff preview translated terrain" }
@@ -1123,6 +1190,9 @@ object RiftCheck {
             check((0..4).all { base.offset(9, -it, 13).asLong() in removed } &&
                 (5..44).none { base.offset(9, -it, 13).asLong() in removed }) { "Cliff passed through bedrock" }
             check((-8..-5).all { base.offset(it, 1, 12).asLong() in removed })
+            check(base.offset(-9, 10, 12).asLong() in removed && base.offset(-9, -10, 12).asLong() in removed) {
+                "A floating roof shielded the ground"
+            }
 
             check(stack.use(level, player, InteractionHand.MAIN_HAND).consumesAction())
             snap(-36f)

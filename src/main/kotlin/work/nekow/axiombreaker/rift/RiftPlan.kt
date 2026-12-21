@@ -3,6 +3,7 @@ package work.nekow.axiombreaker.rift
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap
+import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet
 import net.minecraft.core.BlockPos
 import net.minecraft.core.Direction
@@ -31,8 +32,11 @@ internal class RiftPlan(private val level: ServerLevel, private val job: Slice) 
     private val queue = ArrayList<Part>()
     private val direct = Long2ObjectLinkedOpenHashMap<Part>()
     private val ground = Long2IntOpenHashMap().apply { defaultReturnValue(Int.MIN_VALUE) }
+    private val foothills = LongLinkedOpenHashSet()
     private var excavated = 0
     private var carried = 0
+    private var moveLimit = MAX_BLOCKS
+    private var digLimit = MAX_EXCAVATION
 
     private fun read(pos: BlockPos): BlockState? {
         if (!level.isInWorldBounds(pos)) return null
@@ -43,14 +47,21 @@ internal class RiftPlan(private val level: ServerLevel, private val job: Slice) 
         Part(pos, state, if (state.hasBlockEntity()) level.getBlockEntity(pos) else null)
 
     fun collect() {
-        // A ground strike owns its entire footprint. Growing movable
-        // banks afterwards would shear the soil sideways under the surface.
+        // Reserve the ground under the blade, then let the same stroke
+        // displace exposed ridges and buildings above the local foundation.
         job.cliff = RiftCliff.trace(cut, sight::surface, ::cliff)
-        if (job.cliff) return
-        RiftFault.trace(cut, sight::surface, ::fault)
+        if (job.cliff) {
+            // Share the existing packet budget between both operations.
+            moveLimit -= excavated
+            digLimit += excavated
+        } else if (cut.upright) RiftFault.trace(cut, sight::surface, ::fault)
         RiftTerrain.visit(cut, maxOf(level.minY, floor - 24), level.maxY, ::seed)
+        // At steep pitches the sampled plane can already be far below
+        // the foundation while the opening still touches a mountain.
+        val contacts = foothills.iterator()
+        while (contacts.hasNext()) include(BlockPos.of(contacts.nextLong()))
         var index = 0
-        while (index < queue.size && queue.size + carried < MAX_BLOCKS) {
+        while (index < queue.size && queue.size + carried < moveLimit) {
             val pos = queue[index++].pos
             for (face in Direction.entries) include(pos.relative(face))
             // A detached roof or ornament often has a gap over its wall.
@@ -67,6 +78,10 @@ internal class RiftPlan(private val level: ServerLevel, private val job: Slice) 
             excavated++
         }
         rows()
+        // One end of a diagonal can catch the ground even if the other
+        // points skyward. Only nick the ground if nothing else was hit.
+        if (!job.busy && !job.cliff && !cut.upright && cut.dipsDown)
+            RiftFault.trace(cut, sight::surface, ::fault)
     }
 
     // Only the snow touching a snowy surface is bound to that surface.
@@ -100,9 +115,30 @@ internal class RiftPlan(private val level: ServerLevel, private val job: Slice) 
         column.add(part)
     }
 
+    // Low terraces, snow and small outcrops belong to the ground.
+    // A ridge must also meet the blade: do not lift a distant skyline
+    // just because the plane extended below its base.
+    private fun raised(x: Int, z: Int, high: Int): Boolean {
+        if (high < floor + MIN_RISE) return false
+        val foot = BlockPos(x, floor + 1, z)
+        val crest = BlockPos(x, high, z)
+        return plane.inGap(foot) || plane.stepAt(foot) != plane.stepAt(crest)
+    }
+
     private fun cliff(surface: BlockPos, depth: Int) {
         if (excavated >= MAX_CLIFF) return
         val top = sight.cliffTop(surface)
+        // A canopy or a floating roof cannot shield the floor beneath
+        // it. Require real, movable relief where the ridge meets its base.
+        if (raised(surface.x, surface.z, surface.y)) {
+            val foot = BlockPos(surface.x, floor + 1, surface.z)
+            val state = read(foot)
+            if (state != null && plane.includes(foot) && RiftMove.movable(level, foot, state)) {
+                if (plane.inGap(foot)) foothills.add(foot.asLong())
+                return
+            }
+        }
+        ground.put(BlockPos.asLong(surface.x, 0, surface.z), top)
         val bottom = maxOf(level.minY, surface.y - depth + 1)
         val column = ArrayDeque<Part>()
         for (y in top downTo bottom) {
@@ -148,11 +184,18 @@ internal class RiftPlan(private val level: ServerLevel, private val job: Slice) 
     }
 
     private fun seed(pos: BlockPos) {
-        if (queue.size + carried >= MAX_BLOCKS) return
+        if (queue.size + carried >= moveLimit) return
         val top = sight.top(pos.x, pos.z) ?: return
         // Don't start from the buried part of a downward stroke. The
         // surface intersection is already handled by the fault.
         if (pos.y <= floor && top <= floor || pos.y <= ground.get(BlockPos.asLong(pos.x, 0, pos.z))) return
+        if (job.cliff) {
+            if (!raised(pos.x, pos.z, top)) return
+            if (pos.y <= floor) {
+                include(BlockPos(pos.x, floor + 1, pos.z))
+                return
+            }
+        }
         val hit = if (pos.y <= top) read(pos) else null
         if (hit != null && !hit.isAir) {
             if (!hit.fluidState.isEmpty) {
@@ -210,13 +253,16 @@ internal class RiftPlan(private val level: ServerLevel, private val job: Slice) 
     }
 
     private fun include(pos: BlockPos) {
-        if (cells.size + carried >= MAX_BLOCKS || !seen.add(pos.asLong()) || pos.y < floor - 24 ||
-            !plane.includes(pos) || pos.y <= ground.get(BlockPos.asLong(pos.x, 0, pos.z))) return
+        if (cells.size + carried >= moveLimit || !seen.add(pos.asLong()) || pos.y < floor - 24 ||
+            pos.y <= ground.get(BlockPos.asLong(pos.x, 0, pos.z))) return
+        val aboveContact = job.cliff && pos.y > floor && foothills.contains(BlockPos.asLong(pos.x, floor + 1, pos.z))
+        if (!plane.includes(pos, aboveContact)) return
+        if (job.cliff && (pos.y <= floor || (sight.top(pos.x, pos.z) ?: return) < floor + MIN_RISE)) return
         val state = read(pos) ?: return
         if (state.isAir || pos.distToCenterSqr(cut.eye) < 4.0) return
         val snow = snowCap(pos, state)
         if (snow || !RiftMove.movable(level, pos, state)) {
-            if (plane.inGap(pos) && excavated + direct.size < MAX_EXCAVATION &&
+            if (plane.inGap(pos) && excavated + direct.size < digLimit &&
                 RiftMove.breakable(level, pos, state)) direct.put(pos.asLong(), removal(pos, state))
             if (snow) include(pos.below())
             return
@@ -229,7 +275,7 @@ internal class RiftPlan(private val level: ServerLevel, private val job: Slice) 
         }
         val cell = Part(pos, state)
         val layers = cover(pos)
-        if (cells.size + carried + 1 + layers.size > MAX_BLOCKS) return
+        if (cells.size + carried + 1 + layers.size > moveLimit) return
         cell.cover = layers
         carried += layers.size
         for (layer in layers) {
@@ -266,7 +312,7 @@ internal class RiftPlan(private val level: ServerLevel, private val job: Slice) 
             // material in the opening, never an unseen or vetoed row.
             if (!landing.isAir && !wet) {
                 for (stuck in row) {
-                    if (!plane.inGap(stuck.pos) || excavated + stuck.cost > MAX_EXCAVATION) continue
+                    if (!plane.inGap(stuck.pos) || excavated + stuck.cost > digLimit) continue
                     if (stuck.cover.any { RiftMove.loose(it.state) && !plane.inGap(it.pos) }) continue
                     stuck.sever = true
                     job.faults.add(ArrayDeque(listOf(stuck)))
@@ -313,11 +359,11 @@ internal class RiftPlan(private val level: ServerLevel, private val job: Slice) 
     }
 
     companion object {
+        private const val MIN_RISE = 6
         private const val MAX_COVER = 32
         const val MAX_BLOCKS = 98_304
         const val MAX_EXCAVATION = 32_768
-        // No move rows in a cliff cast. Stay inside the existing preview
-        // capacity and the 80-tick write allowance shared by four casts.
+        // Deep ground cuts borrow room from the movement budget.
         const val MAX_CLIFF = 61_440
     }
 }
