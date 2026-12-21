@@ -6,6 +6,7 @@ import net.minecraft.server.level.ServerPlayer
 import net.minecraft.world.entity.player.Player
 import net.minecraft.world.level.BlockGetter
 import net.minecraft.world.level.ClipContext
+import net.minecraft.world.level.LevelReader
 import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.block.state.properties.BlockStateProperties
@@ -15,21 +16,23 @@ import net.minecraft.world.phys.Vec3
 import work.nekow.axiombreaker.rift.RiftSight
 import kotlin.math.abs
 import kotlin.math.hypot
-import kotlin.math.max
-import kotlin.math.sqrt
+import kotlin.math.cbrt
+import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.tan
 
 /** Geometry shared by the renderer and the server. The starting ray fixes the
  * column and the lever arm. Neither elapsed time nor yaw enters the lift. */
 internal object Grasp {
-    const val RADIUS = 4
-    const val DEPTH = 9
-    const val ABOVE = 8
+    const val RADIUS = 32
+    const val DEPTH = RADIUS * 2 + 1
+    const val ABOVE = 16
+    val radii = listOf(4, 8, 16, RADIUS)
     const val CAPACITY = (RADIUS * 2 + 1) * (RADIUS * 2 + 1) * (DEPTH + ABOVE)
-    const val RISE = 32
-    const val DRAW = 45
-    const val RANGE = 64.0
-    const val REACH = 96.0
+    const val RISE = 128
+    const val DRAW = 62
+    const val RANGE = 112.0
+    const val REACH = 192.0
     const val HOLD = 72000
 
     fun lever(player: Player, hit: Vec3): Double = hypot(hit.x - player.x, hit.z - player.z).coerceAtLeast(5.0)
@@ -41,10 +44,15 @@ internal object Grasp {
             val a = angle.toDouble().coerceIn(-68.0, 68.0)
             return tan(Math.toRadians(a)) + (angle - a) * .124
         }
-        return ((slope(start) - slope(pitch)) * lever).coerceIn(0.0, limit.toDouble())
+        // The first few degrees remain precise. A long pull gains leverage
+        // even at close range. There is no easing or accumulated velocity.
+        val degrees = (start - pitch).toDouble().coerceAtLeast(.0)
+        val normal = (slope(start) - slope(pitch)) * lever
+        val sweep = degrees * (.30 + .014 * degrees)
+        return maxOf(normal, sweep).coerceIn(0.0, limit.toDouble())
     }
 
-    fun center(anchor: BlockPos): Vec3 = Vec3.atCenterOf(anchor).add(.0, -4.0, .0)
+    fun center(anchor: BlockPos): Vec3 = Vec3.atCenterOf(anchor)
 
     // Grass can spread onto dirt exposed by a partial conversion. A direct
     // soil transition keeps its binding, a removal to air always severs it.
@@ -66,21 +74,30 @@ internal object Grasp {
 
     /** Resolve the visible face once when transmutation begins. Turning to
      * aim never drags the emitter across the terrain or toward the player. */
-    fun focus(anchor: BlockPos, lift: Int, eye: Vec3): Vec3 {
-        val center = center(anchor)
+    fun focus(mark: GraspMark, eye: Vec3): Vec3 {
+        val anchor = mark.anchor
+        val floor = mark.cells.keys.minOf { it.y }
+        val center = center(anchor).add(.0, (floor - anchor.y) * .5, .0)
         val ray = eye.subtract(center)
         val extent = maxOf(abs(ray.x), abs(ray.y), abs(ray.z), .01)
-        val face = center.add(ray.scale(minOf(.68, 6.45 / extent)))
-        return Vec3(face.x, max(anchor.y + 3.3 - lift, face.y + .65), face.z)
+        val face = center.add(ray.scale(minOf(.77, (mark.radius * 1.13 + 3.0) / extent)))
+        return Vec3(face.x, maxOf(anchor.y + 3.3 - mark.lift, face.y + .65), face.z)
     }
 
     fun core(focus: Vec3, amount: Int, total: Int) = focus.add(.0, .9 * amount / total.coerceAtLeast(1), .0)
 
-    fun power(amount: Int) = sqrt(amount / 729.0).coerceIn(.0, 1.25)
-    fun blastRadius(amount: Int) = 4.8 + 5.9 * power(amount).coerceAtMost(1.0)
-    // The first tick buys precisely one block, even from a whole mountain.
-    fun converted(ticks: Int, total: Int, remaining: Int) = if (ticks <= 0 || total <= 0) 0 else
-        (1 + (ticks.coerceAtMost(DRAW) - 1) * (total - 1) / (DRAW - 1)).coerceAtMost(remaining)
+    private fun scale(amount: Int) = ((cbrt(amount.toDouble()) - 1) / (DEPTH - 1)).coerceIn(.0, 1.0)
+    fun power(amount: Int) = if (amount <= 0) .0 else .24 + .76 * scale(amount).pow(.68)
+    fun blastRadius(amount: Int) = if (amount <= 0) .0 else 16.0 + 112.0 * scale(amount)
+
+    // Ignore taps. Keep a deliberate single-block window before accelerating
+    // through the remaining layers. Each subsequent draw gets its own window.
+    fun converted(ticks: Int, total: Int, remaining: Int): Int {
+        val n = minOf(total, remaining)
+        if (ticks < 3 || n <= 0) return 0
+        val u = ((ticks.coerceIn(8, DRAW) - 8).toDouble() / (DRAW - 8))
+        return 1 + ((n - 1) * u.pow(1.87)).roundToInt()
+    }
 
     fun mate(pos: BlockPos, state: BlockState): BlockPos? {
         if (!state.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)) return null
@@ -88,27 +105,81 @@ internal object Grasp {
             pos.above() else pos.below()
     }
 
-    fun portion(ticks: Int, total: Int, order: List<BlockPos>, cells: Map<BlockPos, BlockState>): Int {
+    fun portion(ticks: Int, total: Int, order: List<BlockPos>, cells: Map<BlockPos, BlockState>) =
+        portion(ticks, total, order) { cells[order[it]] }
+
+    inline fun portion(ticks: Int, total: Int, order: List<BlockPos>, stateAt: (Int) -> BlockState?): Int {
         val n = converted(ticks, total, order.size)
         if (n == 0 || n == order.size) return n
         val tail = order[n - 1]
-        val state = cells[tail] ?: return n
+        val state = stateAt(n - 1) ?: return n
         return if (mate(tail, state) == order[n]) n - 1 else n
     }
 
-    /** Keep nearby voxels together while breaking up perfectly circular layers.
-     * At a tie, upper blocks go first so flowers do not lose their supports. */
-    fun order(anchor: BlockPos, cells: Map<BlockPos, BlockState>): List<BlockPos> {
-        val center = anchor.below(4)
-        val sorted = cells.keys.sortedWith(compareByDescending<BlockPos> { it.distSqr(center) }
-            .thenByDescending { it.y }.thenBy { it.hashCode() * -1640531527 })
-        val order = LinkedHashSet<BlockPos>()
-        for (p in sorted) {
-            if (!order.add(p)) continue
-            val partner = mate(p, cells.getValue(p)) ?: continue
-            if (partner in cells) order.add(partner)
+    /** Linear-time bottom-up sweep. Bucket by height, then walk each layer
+     * in a continuous zig-zag so a partial layer has one advancing front. */
+    fun order(anchor: BlockPos, cells: Map<BlockPos, BlockState>, level: LevelReader? = null): List<BlockPos> {
+        val sorted = arrayOfNulls<BlockPos>(CAPACITY)
+        for (p in cells.keys) sorted[index(anchor, p)] = p
+        val attached = mutableMapOf<BlockPos, MutableList<BlockPos>>()
+        if (level != null) {
+            // A partial layer can otherwise remove the very block a flower,
+            // wall torch or door still needs. Pull those dependants first.
+            var absent = BlockPos.ZERO
+            val probe = object : LevelReader by level {
+                override fun getBlockState(pos: BlockPos) =
+                    if (pos == absent) Blocks.AIR.defaultBlockState() else level.getBlockState(pos)
+                override fun isEmptyBlock(pos: BlockPos) = pos == absent || level.isEmptyBlock(pos)
+            }
+            for ((p, state) in cells) {
+                if (state.isSolidRender || mate(p, state)?.y?.let { it < p.y } == true) continue
+                for (face in Direction.entries) {
+                    absent = p.relative(face)
+                    if (absent !in cells || absent == mate(p, state)) continue
+                    if (!state.canSurvive(probe, p)) attached.getOrPut(absent) { mutableListOf() }.add(p)
+                }
+            }
         }
-        return order.toList()
+        val order = ArrayList<BlockPos>(cells.size)
+        fun append(p: BlockPos) {
+            sorted[index(anchor, p)] = null
+            order.add(p)
+            val partner = mate(p, cells.getValue(p)) ?: return
+            if (partner.y > p.y && partner in cells) {
+                order.add(partner)
+                sorted[index(anchor, partner)] = null
+            }
+        }
+        val stack = ArrayDeque<BlockPos>()
+        for (p in sorted) {
+            if (p == null) continue
+            if (attached.isEmpty()) { append(p); continue }
+            stack.addLast(p)
+            while (stack.isNotEmpty()) {
+                val head = stack.last()
+                val deps = attached.remove(head)
+                if (deps != null) {
+                    stack.addAll(deps)
+                } else {
+                    stack.removeLast()
+                    if (sorted[index(anchor, head)] != null) append(head)
+                }
+            }
+        }
+        return order
+    }
+
+    fun index(anchor: BlockPos, p: BlockPos): Int {
+        val row = (p.y - anchor.y + DEPTH - 1) * DEPTH + p.z - anchor.z + RADIUS
+        val x = if (row and 1 == 0) p.x - anchor.x else anchor.x - p.x
+        return row * DEPTH + x + RADIUS
+    }
+
+    fun position(anchor: BlockPos, index: Int): BlockPos {
+        require(index in 0 until CAPACITY)
+        val row = index / DEPTH
+        val x = index % DEPTH - RADIUS
+        return anchor.offset(if (row and 1 == 0) x else -x, row / DEPTH - DEPTH + 1, row % DEPTH - RADIUS)
     }
 
     /** Check each visited chunk before asking vanilla for its hit shape. A

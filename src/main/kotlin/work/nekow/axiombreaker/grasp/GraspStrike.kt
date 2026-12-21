@@ -33,12 +33,12 @@ internal object GraspStrike {
         }
         val shot = GraspShot(player.uuid, start, end, amount, impact)
         for (viewer in level.players()) {
-            if (viewer === player || viewer.position().distanceToSqr(end) < 160.0 * 160.0 ||
-                viewer.position().distanceToSqr(start) < 128.0 * 128.0)
+            if (viewer === player || viewer.position().distanceToSqr(end) < 384.0 * 384.0 ||
+                viewer.position().distanceToSqr(start) < 192.0 * 192.0)
                 PacketDistributor.sendToPlayer(viewer, shot)
         }
         val power = Grasp.power(amount)
-        val radius = Grasp.blastRadius(amount) * 1.65
+        val radius = Grasp.blastRadius(amount) * 1.12
         val width = .85 + 1.65 * power
         val source = level.damageSources().indirectMagic(player, player)
         val hitIds = mutableSetOf<Int>()
@@ -54,7 +54,7 @@ internal object GraspStrike {
             // Even a single cubic metre is a catastrophic discharge. More
             // matter broadens the blast without scaling world edits linearly.
             val strength = if (beam.contains(start) || beam.clip(start, end).isPresent) 1.0 else 1.0 - .68 * dist / radius
-            val damage = ((64.0 + 236.0 * power) * strength).toFloat()
+            val damage = ((128.0 + 1372.0 * (power - .24) / .76) * strength).toFloat()
             if (target is EnderDragon) {
                 target.head.hurtServer(level, source, damage)
                 continue

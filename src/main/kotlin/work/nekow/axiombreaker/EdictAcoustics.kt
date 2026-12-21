@@ -24,7 +24,7 @@ internal object EdictAcoustics : SoundEventListener {
         "starfire_uplift" to Field(21.0, 7.0), "starfire_tempest" to Field(34.0, 15.0),
         "starfire_collapse" to Field(20.0), "starfire_nova" to Field(32.0), "starfire_echo" to Field(41.0),
         "abyss_whispers" to Field(28.0, 9.0), "abyss_approach" to Field(24.0, 5.0),
-        "abyss_rend" to Field(31.0, 1.0), "grasp_blast" to Field(38.0, 8.0, .75f)
+        "abyss_rend" to Field(31.0, 1.0), "grasp_blast" to Field(78.0, 16.0, .75f)
     )
 
     @JvmStatic @SubscribeEvent

@@ -76,9 +76,9 @@ vec4 graspCore(vec2 q, vec2 uv, vec2 size, float time, float charge) {
     float interference = 0.5 + 0.5 * sin(92.0 * r + wave * 1.6 + 1.3 * time);
     float ray = exp(-abs(q.y) * 148.0) * (1.0 - r) + exp(-abs(q.x) * 240.0) * max(0.0, 0.65 - r);
     float rays = pow(abs(cos(8.0 * a + 0.06 * time)), 24.0) * exp(-7.2 * rim);
-    vec3 col = scene * (1.0 - 0.68 * halo);
-    col += vec3(0.013, 0.27, 0.98) * halo * (1.05 + 0.31 * charge);
-    col += vec3(0.43, 0.88, 1.0) * (lens * (0.56 + 0.34 * interference) + 0.44 * rays + 1.5 * ray);
+    vec3 col = scene * (1.0 - 0.85 * halo);
+    col += vec3(0.013, 0.27, 0.98) * halo * (1.15 + 1.28 * charge);
+    col += vec3(0.43, 0.88, 1.0) * (lens * (0.56 + 0.34 * interference) + 0.82 * rays + 2.2 * ray);
     col += vec3(1.0, 0.69, 0.24) * exp(-98.0 * abs(r - h - 0.026)) * (0.34 + 0.3 * wave);
     return vec4(mix(col, vec3(1.0), core), pane.y * (1.0 - smoothstep(0.56, 1.0, r)));
 }
@@ -94,7 +94,7 @@ vec4 graspWave(vec2 q, vec2 uv, vec2 size, float age, float force) {
     float push = (0.042 + 0.029 * force) * (ring - 0.42 * second) * pane.y;
     vec3 col = dispersed(uv, n * push * size.y / size);
     col *= 1.0 - 0.47 * exp(-abs(front + 0.029) * 71.0);
-    col += vec3(0.15, 0.54, 1.0) * (0.57 * ring + 0.38 * second) + vec3(0.9, 0.96, 1.0) * thin;
+    col += vec3(1.0, 0.62, 0.19) * (0.57 * ring + 0.38 * second) + vec3(0.9, 0.96, 1.0) * thin;
     return vec4(col, pane.y * (1.0 - smoothstep(0.01, 0.194, abs(front))));
 }
 
@@ -161,7 +161,7 @@ vec4 graspLight(vec2 uv, vec2 size, bool blast) {
     float t = max(0.0, axis.x);
     float energy = axis.y;
     float coverage = 1.0 - smoothstep(0.85, 1.85, length(viewPoint.xy));
-    float span = blast ? 17.0 + 16.0 * energy : 6.0 + 3.5 * energy;
+    float span = blast ? 16.0 + 112.0 * pow(clamp((energy - .24) / .76, .0, 1.0), 1.0 / .68) : 16.0 + 36.0 * energy;
     float falloff = exp(-dist * 1.65 / span);
     float wave = blast ? exp(-abs(dist - span * (1.0 - exp(-0.14 * t)) * 1.85) * 0.31) : 0.0;
     float strength = blast ? 1.0 - smoothstep(1.0, 24.0, t) : 0.34 + 0.66 * energy;
@@ -170,8 +170,7 @@ vec4 graspLight(vec2 uv, vec2 size, bool blast) {
     float sky = 1.0 - smoothstep(0.000001, 0.00030, z);
     float shade = shadow * (1.0 - high * (1.0 - sky)) * (0.65 + 0.35 * smoothstep(0.0, 0.65, r));
     vec3 tinted = scene * (1.0 - shade * vec3(1.12, 0.93, 0.62));
-    vec3 color = mix(vec3(0.22, 0.71, 1.0), vec3(1.0, 0.46, 0.14),
-                     blast ? smoothstep(6.0, 17.0, t) : 0.0);
+    vec3 color = blast ? mix(vec3(1.0, .94, .64), vec3(1.0, .29, .06), smoothstep(7.0, 26.0, t)) : vec3(.15, .64, 1.0);
     float bloom = exp(-r * (blast ? 5.8 : 11.5)) * 0.19;
     tinted += color * (falloff * (0.24 + 0.82 * scene) * (blast ? 1.55 : 0.76) + wave * 0.63 + bloom);
     tinted += vec3(0.96, 0.98, 1.0) * falloff * falloff * (blast ? 1.28 : 0.34);
@@ -202,7 +201,91 @@ vec4 graspShear(vec2 q, vec2 uv, vec2 size) {
     return vec4(col, pane.y * mask);
 }
 
+vec4 graspSun(vec2 q, float age, float power) {
+    float r = length(q);
+    if (r > 1.0) discard;
+    float depth = sqrt(max(0.0, 1.0 - r*r));
+    float turbulence = graspTurbulence(vec3(q*8.0, depth*6.0-age*2.2));
+    float boundary = .79 + .035 * (turbulence-.5);
+    float surface = 1.0-smoothstep(boundary-.045,boundary+.015,r);
+    float glare = exp(-5.6*abs(r-boundary));
+    float plasma = exp(-78.0*abs(r-boundary));
+    vec3 corona = vec3(1.0,.39,.025) * glare;
+    corona += vec3(1.0,.93,.52)*plasma;
+    vec3 sun = mix(vec3(1.0,.70,.21), vec3(1.0,.995,.94), (1.0-smoothstep(.1,.51,r)));
+    sun += .14 * depth;
+    return vec4(mix(corona,sun,surface),pane.y * (1.0-smoothstep(.83,1.0,r)));
+}
+
+// A single shear at the projected bottom plane. Clamp its reflection to
+// the lower edge if a rapid upward pull has already put the ground offscreen.
+vec4 graspSever(vec2 uv, vec2 size) {
+    float h = clamp(.5 + .5 * viewPoint.y, .084, .91);
+    float y = uv.y - h;
+    float age = axis.x;
+    float impulse = exp(-age * 9.8);
+    float line = abs(y);
+    float band = exp(-line * 15.0);
+    float shard = grain(floor(y * 109.0));
+    float offset = sign(y) * band * (.008 + .056 * shard) * impulse;
+    vec3 world = dispersed(uv, vec2(offset, sign(y) * .011 * band * impulse));
+    float echo = exp(-270.0 * abs(line - .28 * age));
+    float streak = exp(-line * 470.0) + .44 * exp(-line * 86.0);
+    world *= 1.0 - .56 * band;
+    world += vec3(.05, .37, .96) * (band * .88 + .7 * echo);
+    world += vec3(.82, 1.0, 1.0) * streak * (1.4 + 1.9 * impulse) * axis.y;
+    return vec4(world, pane.y * min(1.0, band * 2.9 + echo));
+}
+
+// Incoming light bends inward with the charge. Preserve a quiet, optically
+// stable region at the crosshair no matter where the source is in the world.
+vec4 graspConvergence(vec2 uv, vec2 size) {
+    vec2 v = (uv - .5) * 2.0;
+    float edge = max(abs(v.x), abs(v.y));
+    if (edge < .46) discard;
+    float k = smoothstep(.46, 1.04, edge);
+    vec2 d = v * size / size.y;
+    float a = atan(d.y, d.x);
+    float seed = grain(floor(a * 93.0));
+    float slide = fract(length(d) * .87 + axis.x * (.033 + .043 * seed) + seed);
+    float rays = pow(slide, 8.0) * smoothstep(.64, .97, seed);
+    float facing = .5 + .5 * dot(normalize(d), viewPoint.xy);
+    float pressure = k * (.32 + .68 * facing);
+    vec3 col = dispersed(uv, v * (.003 + .018 * rays) * pressure);
+    col *= 1.0 - (.37 + .39 * axis.y) * k;
+    col += vec3(.05,.32,.96) * pressure * (.31 + .85 * rays);
+    col += vec3(.69,.93,1.0) * pow(rays, 3.0) * k;
+    return vec4(col, pane.y * k);
+}
+
+// A fading incandescent glaze follows visible rock as the crater opens.
+// Reconstructed surface distance makes hills and surviving objects occlude it.
+vec4 graspAfterheat(vec2 uv, vec2 size) {
+    float z = texture(SceneDepth, uv).r;
+    if (z < .000001) discard;
+    float depth = pane.w * viewPoint.z / z;
+    vec2 delta = ((uv * 2.0 - 1.0) * depth - viewPoint.xy * pane.w)
+        * vec2(size.x / size.y, 1.0) / max(.01, pane.z);
+    float dist = length(vec3(delta, depth - pane.w));
+    float radius = axis.y;
+    float r = dist / max(radius, 1.0);
+    if (r > 1.11) discard;
+    float rim = exp(-26.0 * abs(r - .99));
+    float basin = 1.0 - smoothstep(.36, .98, r);
+    float band = sin(dist * 1.33 + .52 * sin(dist * 4.8) - axis.x * 1.18);
+    float cracks = pow(max(.0, band), 23.0);
+    float flow = (.06 + .19 * cracks) * basin + .37 * rim;
+    vec3 scene = texture(SceneColor, uv).rgb;
+    vec3 hot = scene * (.52 + .45 * rim) + vec3(1.0,.20,.025) * flow * 2.2;
+    hot += vec3(1.0,.76,.26) * pow(rim, 4.0) * .64;
+    return vec4(hot, pane.y * .86 * (1.0 - smoothstep(1.0, 1.11, r)));
+}
+
 vec4 grasp(vec2 uv, vec2 size) {
+    if (pane.x == 22.0) return graspSever(uv, size);
+    if (pane.x == 23.0) return graspConvergence(uv, size);
+    if (pane.x == 24.0) return graspAfterheat(uv, size);
+    if (pane.x == 16.0) return graspSun(material, axis.x, axis.y);
     if (pane.x == 21.0) return graspShear(material, uv, size);
     if (pane.x >= 19.0) return graspLight(uv, size, pane.x == 19.0);
     if (pane.x == 13.0) return graspEdge(material, uv, size, axis.x, axis.y);

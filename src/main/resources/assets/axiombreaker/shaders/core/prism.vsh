@@ -23,11 +23,15 @@ void main() {
     if (packedNode.r >= 13.0) {
         axis = UV0;
         material.x = 2.0 * material.x - 1.0;
-        if (packedNode.r == 17.0 || packedNode.r == 19.0 || packedNode.r == 20.0) {
+        if (packedNode.r == 17.0 || packedNode.r == 19.0 || packedNode.r == 20.0 || packedNode.r >= 22.0) {
             viewPoint = gl_Position.xyz / max(0.0001, gl_Position.w);
             pane.w = gl_Position.w;
             pane.z = abs(ProjMat[1][1]);
-            pane.y *= step(0.05, gl_Position.w);
+            if (packedNode.r == 23.0) {
+                // Keep a directional glint on the periphery when aiming
+                // away from the core. Never pull the reticle toward it.
+                viewPoint.xy = gl_Position.xy / max(0.1, max(abs(gl_Position.x),abs(gl_Position.y)));
+            } else pane.y *= step(0.05, gl_Position.w);
             vec2 corner = vec2(packedNode.b == 1.0 ? 3.0 : -1.0, packedNode.b == 2.0 ? 3.0 : -1.0);
             gl_Position = vec4(corner, 1.0, 1.0);
         }

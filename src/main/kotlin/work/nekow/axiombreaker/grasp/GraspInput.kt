@@ -2,6 +2,7 @@ package work.nekow.axiombreaker.grasp
 
 import com.mojang.blaze3d.platform.InputConstants
 import net.minecraft.client.Minecraft
+import net.minecraft.network.chat.Component
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket
 import net.minecraft.world.entity.player.Player
 import net.neoforged.api.distmarker.Dist
@@ -22,28 +23,56 @@ internal object GraspInput {
     }
 
     private var press: Press? = null
+    private var release: Press? = null
     private var sequence = 0
     private var pending = 0
     private var focused = false
     private var waitForKeyUp = false
+    var radius = Grasp.RADIUS
+        private set
+
+    @JvmStatic @SubscribeEvent
+    fun scroll(event: InputEvent.MouseScrollingEvent) {
+        val mc = Minecraft.getInstance()
+        val player = mc.player ?: return
+        if (mc.gui.screen() != null || !mc.options.keyShift.isDown || player.isUsingItem ||
+            player.isSpectator || event.scrollDeltaY == .0 || GraspClient.bound(player.uuid) ||
+            player.mainHandItem.item !is GraspStaff && player.offhandItem.item !is GraspStaff) return
+        event.isCanceled = true
+        val step = if (event.scrollDeltaY > 0) 1 else -1
+        val sizes = Grasp.radii
+        radius = sizes[(sizes.indexOf(radius) + step).coerceIn(sizes.indices)]
+        player.sendOverlayMessage(Component.translatable("item.axiombreaker.grasp.size", radius * 2 + 1))
+    }
 
     private fun remember(mc: Minecraft) {
         val player = mc.player ?: return
         if (player.isUsingItem || player.isSpectator || waitForKeyUp || mc.gui.screen() != null) return
-        if (player.mainHandItem.item is GraspStaff || player.offhandItem.item is GraspStaff) press = Press(player)
+        if (player.mainHandItem.item is GraspStaff || player.offhandItem.item is GraspStaff) {
+            press = Press(player)
+            release = null
+        }
+    }
+
+    private fun button(mc: Minecraft, action: Int) {
+        if (action == InputConstants.PRESS) return remember(mc)
+        val player = mc.player ?: return
+        if (action == InputConstants.RELEASE && (player.useItem.item is GraspStaff || press?.player === player)) {
+            release = Press(player)
+            GraspClient.released(player.uuid)
+        }
     }
 
     @JvmStatic @SubscribeEvent
     fun mouse(event: InputEvent.MouseButton.Post) {
         val mc = Minecraft.getInstance()
-        if (event.action == InputConstants.PRESS && mc.options.keyUse.matches(InputConstants.Type.MOUSE.getOrCreate(event.button)))
-            remember(mc)
+        if (mc.options.keyUse.matches(InputConstants.Type.MOUSE.getOrCreate(event.button))) button(mc, event.action)
     }
 
     @JvmStatic @SubscribeEvent
     fun key(event: InputEvent.Key) {
         val mc = Minecraft.getInstance()
-        if (event.action == InputConstants.PRESS && mc.options.keyUse.matches(event.keyEvent)) remember(mc)
+        if (mc.options.keyUse.matches(event.keyEvent)) button(mc, event.action)
     }
 
     @JvmStatic @SubscribeEvent
@@ -64,6 +93,7 @@ internal object GraspInput {
                 player.yRot = start.yaw
                 player.xRot = start.pitch
             }
+            ClientPacketDistributor.sendToServer(GraspScale(radius))
             mc.gameMode?.useItem(player, event.hand)
         } finally {
             player.yRot = yaw
@@ -74,6 +104,13 @@ internal object GraspInput {
         pending = sequence
         focused = mc.isWindowActive
         ClientPacketDistributor.sendToServer(GraspControl(sequence, false))
+        if (!mc.options.keyUse.isDown) sendReleaseAngle(player)
+    }
+
+    private fun sendReleaseAngle(player: net.minecraft.client.player.LocalPlayer) {
+        val end = release?.takeIf { it.player === player && it.slot == player.inventory.selectedSlot }
+        player.connection.send(ServerboundMovePlayerPacket.Rot(end?.yaw ?: player.yRot, end?.pitch ?: player.xRot,
+            player.onGround(), player.horizontalCollision))
     }
 
     fun denied(use: Int) {
@@ -95,9 +132,9 @@ internal object GraspInput {
             if (pending > 0) ClientPacketDistributor.sendToServer(GraspControl(pending, true))
             denied(pending)
         } else if (!down) {
+            GraspClient.released(player.uuid)
             // Vanilla would otherwise send RELEASE_USE_ITEM before the final rotation.
-            player.connection.send(ServerboundMovePlayerPacket.Rot(
-                player.yRot, player.xRot, player.onGround(), player.horizontalCollision))
+            sendReleaseAngle(player)
         }
     }
 
@@ -105,6 +142,7 @@ internal object GraspInput {
     fun afterInput(event: ClientTickEvent.Post) {
         press = null
         if (Minecraft.getInstance().player?.useItem?.item !is GraspStaff) {
+            release = null
             pending = 0
             focused = false
         }

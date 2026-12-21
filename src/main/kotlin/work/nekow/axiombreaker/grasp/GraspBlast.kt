@@ -13,8 +13,9 @@ import kotlin.math.*
 internal class GraspBlast(frame: ProceduralFrame, private val shot: GraspShot) : GraspBrush(frame, shot.end) {
     private val end = shot.end
     private val power = Grasp.power(shot.amount)
-    private val scale = .68 + .64 * power
-    private val age = t - 2.65
+    private val radius = Grasp.blastRadius(shot.amount)
+    private val scale = radius / 25.0
+    private val age = t - 4.7
     private val normal = end.subtract(shot.core).normalize()
     private val x = normal.cross(if (abs(normal.y) > .98) X else Y).normalize()
     private val y = x.cross(normal)
@@ -23,31 +24,40 @@ internal class GraspBlast(frame: ProceduralFrame, private val shot: GraspShot) :
     private val light = if (settings.hideLightningFlash().get()) .42 else 1.0
 
     fun draw(seconds: Double) {
-        if (age < 24 && effects > .0)
+        if (age in .0..30.0 && effects > .0)
             GlassOptics.grasp(19, end, Vec3.ZERO, Vec3.ZERO, age, power, effects * (.52 + .48 * light))
-        if (t < 18) {
+        if (t < 2.4) {
+            val collapse = ease(t / 2.4)
+            billboard(14, shot.core, (1.2 + 7 * power) * (1 - .94 * collapse), t, 1.0, 1 - collapse * .36)
+        }
+        if (t in 2.4..18.0) {
             frame.layer("channel", alpha, ProceduralPriority.OUTLINE) { beam(it, false) }
             frame.layer("corona", glow, ProceduralPriority.OUTLINE) { beam(it, true) }
         }
         if (age < .0) return
-        val phase = (seconds - .118) / .154
+        if (shot.impact && age in 13.0..186.0 && effects > .0) {
+            val heat = ease((age - 13.0) / 17.0) * (1 - ease((age - 76.0) / 110.0))
+            GlassOptics.grasp(24, end, Vec3.ZERO, Vec3.ZERO, age / 20.0, radius, heat * effects)
+        }
+        if (age >= 101.0) return
+        val phase = (seconds - .235) / .24
         if (phase in .0..1.0 && light == 1.0 && effects > .0)
             GlassOptics.grasp(17, end, Vec3.ZERO, Vec3.ZERO, phase, power,
                 (1 - ease((phase - .28) / .72)) * .94 * effects)
         if (age < 41) frame.layer("fronts", glow, ProceduralPriority.OUTLINE) { fronts(it) }
-        if (age < 59) frame.layer("column", glow) { column(it) }
+        if (age < 35) sun()
         if (age < 93) frame.layer("ejecta", glow, ProceduralPriority.DETAIL) { ejecta(it) }
         if (age < 94) frame.layer("cinders", alpha, ProceduralPriority.DETAIL) { cinders(it) }
         plume()
     }
 
     private fun beam(c: ProceduralCanvas, lit: Boolean) {
-        val leading = ease((t + .25) / 2.85)
-        val back = ease((t - 3.65) / 8.2)
+        val leading = ease((t - 2.4) / 2.3)
+        val back = ease((t - 4.7) / 5.2)
         val a = shot.core.lerp(end, back)
         val b = shot.core.lerp(end, leading)
-        val k = 1 - ease((t - 3.0) / 12.0)
-        val w = (.53 + 1.05 * power) * k
+        val k = 1 - ease((t - 4.7) / 7.0)
+        val w = (.75 + 3.1 * power) * k
         if (!lit) {
             c.stroke(a, b, w * 2.25, 0x063db9, .86 * k)
             c.stroke(a, b, w * 1.62, CYAN, .96 * k)
@@ -88,12 +98,12 @@ internal class GraspBlast(frame: ProceduralFrame, private val shot: GraspShot) :
             val u = (age - 3.65 * j) / (29 + 2.0 * j)
             if (u !in .0..1.0) continue
             val speed = 1 - (1 - u).pow(3.23)
-            val r = (.75 + (45 - 8.7 * j) * speed) * scale
+            val r = (.75 + (57 - 8.7 * j) * speed) * scale
             val fade = (1 - u).pow(1.63)
-            val col = if (j == 1) GOLD else ICE
+            val col = if (j == 1) PEARL else GOLD
             val center = end.add(.0, (1.05 + j * 1.34 + 2.7 * speed) * scale, .0)
             val z = Vec3(.0, .075 * sin(j * 2.5), 1.0)
-            c.ring(center, X, z, r, scale * 1.86 * fade, BLUE, .59 * fade, steps = 135)
+            c.ring(center, X, z, r, scale * 1.86 * fade, 0xff6414, .59 * fade, steps = 135)
             c.ring(center, X, z, r, scale * .39 * fade, col, fade, steps = 135)
             c.ring(center, X, z, .96 * r, scale * .17 * fade, WHITE, .87 * fade, steps = 135)
             for (i in 0..5) {
@@ -107,37 +117,30 @@ internal class GraspBlast(frame: ProceduralFrame, private val shot: GraspShot) :
             }
         }
         val blast = (1 - ease((age - 4.0) / 22.0)) * light
-        c.disc(end, right, up, scale * (14.0 + age), BLUE, .68 * blast)
-        c.star(end, scale * (7.7 + age * .18), ICE, blast, 2.15)
+        c.disc(end, right, up, scale * (14.0 + age), GOLD, .58 * blast)
+        c.star(end, scale * (7.7 + age * .18), PEARL, blast, 2.15)
     }
 
-    private fun column(c: ProceduralCanvas) {
-        val life = 1 - ease((age - 6.0) / 28.0)
-        val height = scale * (4 + 76 * (1 - exp(-age * .29)))
-        val high = end.add(.0, height, .0)
-        val base = end.add(.0, -1.0, .0)
-        val beam = scale * (.16 + 5.3 * life) * (1 - ease((age - 31) / 18.0))
-        c.stroke(base, high, 5.3 * beam, BLUE, .66 * life, .0, .0)
-        c.stroke(base, high, 2.2 * beam, CYAN, .85 * life, .2 * beam, .0)
-        c.stroke(base, high, beam, WHITE, life, .06 * beam, .08 * life)
-        for (i in 1..100) {
-            val a = TAU * noise(i * 37)
-            val d = (.3 + 5.5 * noise(i * 43)) * scale * (1 + age * .012)
-            val offset = Vec3(cos(a) * d, .0, sin(a) * d)
-            val u = (noise(i) + age * .022) % 1.0
-            val upper = base.lerp(high, u).add(offset)
-            c.stroke(upper, base.lerp(high, max(.0, u - .34)).add(offset),
-                scale * (.048 + .19 * noise(547 + i)), if (i % 4 == 1) GOLD else ICE, life * sin(PI * u), .0, .0)
-        }
-        // A collar forms where the rising column meets the slower outer roll.
-        for (j in 0..2) {
-            val u = (age - (4 + 3.5 * j)) / 39.0
-            if (u !in .0..1.0) continue
-            val center = end.add(.0, scale * (5.6 + j * 4.7 + 19 * sqrt(u)), .0)
-            val r = (1.2 + (1 - (1 - u).pow(3.0)) * (20 - j * 2.6)) * scale
-            val fade = (1 - u).pow(2)
-            c.ring(center, X, Z, r, scale * .76, BLUE, .53 * fade, steps = 100)
-            c.ring(center, X, Z, r, scale * .18, if (j == 0) GOLD else WHITE, fade, steps = 100)
+    private fun sun() {
+        val u = ease(age / 14.0)
+        val r = radius * (.018 + 1.07 * u)
+        val fade = 1 - ease((age - 11) / 17.0)
+        val at = end.add(.0, radius * .32 * u, .0)
+        val (right, up) = basis(at)
+        billboard(16, at, r * 1.15, age / 20.0, power, fade)
+        frame.layer("photosphere", glow, ProceduralPriority.OUTLINE) { c ->
+            c.disc(at, right, up, r * 1.6, GOLD, .31 * fade, sides = 72)
+            c.disc(at, right, up, r * 1.07, PEARL, .65 * fade, .19 * fade, 72)
+            for (i in 0..if (crowded) 48 else 112) {
+                val angle = TAU * noise(i * 73)
+                val dir = right.scale(cos(angle)).add(up.scale(sin(angle)))
+                val outer = radius * (.7 + noise(i * 21 + 82) * 2.8) * u
+                val inner = outer * (.2 + .38 * noise(i + 6))
+                val k = fade * (1 - ease(age / 19.0))
+                c.stroke(at.add(dir.scale(inner)), at.add(dir.scale(outer)), radius * .012 * k,
+                    if (i % 3 == 0) WHITE else GOLD, k * .87, .0, .0)
+            }
+            c.star(at, max(.1, r * .18), PEARL, fade, 2.5)
         }
     }
 
@@ -193,7 +196,7 @@ internal class GraspBlast(frame: ProceduralFrame, private val shot: GraspShot) :
         val height = scale * (1.55 + 12.3 * (1 - exp(-u * 1.2)))
         val center = end.add(.0, height, .0)
         val radius = scale * (2.3 + 13.1 * (1 - exp(-u * 5))) * z
-        billboard(16, center, radius, u * .88, .0, hot * (.82 + .18 * light))
+        billboard(18, center, radius, u * .88, .0, hot * (.82 + .18 * light))
         // Independent convection cells rise, roll over the crown and drift
         // apart. Vary their depth, expansion, cooling rate and noise origin.
         for (i in 1..if (crowded) 17 else 37) {
@@ -203,10 +206,10 @@ internal class GraspBlast(frame: ProceduralFrame, private val shot: GraspShot) :
             val foot = i % 3 == 0
             val angle = TAU * noise(i * 51) + s * .18
             val roll = 1 - exp(-s * 1.95)
-            val radiusOut = if (foot) 9.0 + 16.0 * seed else 4.0 + 10 * seed
+            val radiusOut = if (foot) 9.0 + 22.0 * seed else 6.0 + 16 * seed
             val d = scale * (1.6 + radiusOut * roll)
-            val h = scale * (if (foot) .8 + 2.8 * roll else
-                3.2 + (9.6 + 6.8 * noise(i + 6)) * roll + 2.8 * s + 2.5 * sin(angle + s * 1.7))
+            val h = scale * (if (foot) .8 + 4.8 * roll else
+                3.2 + (17.6 + 12.8 * noise(i + 6)) * roll + 5.8 * s + 2.5 * sin(angle + s * 1.7))
             val p = end.add(d * cos(angle) + s * .68, h, d * sin(angle))
             val size = scale * (.48 + roll * (if (foot) 5.6 else 8.5)) * (.75 + .48 * noise(i + 47))
             val life = ease(s / .22) * (1 - ease((s - .72) / (2.35 + .86 * seed)))

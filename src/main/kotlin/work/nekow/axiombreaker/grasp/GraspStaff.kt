@@ -25,8 +25,8 @@ internal class GraspGrip(
     val level: ServerLevel = player.level()
     val charging = lever == .0
     val pitch = player.xRot
-    val focus = Grasp.focus(mark.anchor, mark.lift, player.eyePosition)
-    val order = if (charging) Grasp.order(mark.anchor, mark.cells) else mark.cells.keys.toList()
+    val focus = if (charging) Grasp.focus(mark, player.eyePosition) else Vec3.ZERO
+    val order = if (charging) Grasp.order(mark.anchor, mark.cells, level) else mark.cells.keys.toList()
     var use = 0
     private val slot = player.inventory.selectedSlot
     private val main = player.mainHandItem
@@ -34,22 +34,37 @@ internal class GraspGrip(
     fun valid() = GraspTerrain.permitted(player, level) && !Stasis.held(player) &&
         player.isUsingItem && player.usedItemHand == hand && player.getItemInHand(hand) === stack &&
         player.inventory.selectedSlot == slot && player.mainHandItem === main && !player.cooldowns.isOnCooldown(stack) &&
-        player.eyePosition.distanceToSqr(Grasp.center(mark.anchor)) <= Grasp.REACH * Grasp.REACH &&
+        inRange(player, mark, charging) &&
         sight.valid(mark.anchor)
+}
+
+private fun inRange(player: ServerPlayer, mark: GraspMark, placed: Boolean): Boolean {
+    val center = Grasp.center(mark.anchor)
+    val eye = player.eyePosition
+    return eye.distanceToSqr(center) <= Grasp.REACH * Grasp.REACH ||
+        placed && eye.distanceToSqr(center.add(.0, -mark.lift.toDouble(), .0)) <= Grasp.REACH * Grasp.REACH
 }
 
 internal class GraspStaff(properties: Properties, private val busy: (ServerPlayer) -> Boolean) : Item(properties) {
     companion object {
         private val grips = mutableMapOf<ServerPlayer, GraspGrip>()
+        private val sizes = java.util.WeakHashMap<ServerPlayer, Int>()
+
+        fun scale(player: ServerPlayer, radius: Int) {
+            if (radius in Grasp.radii && player !in grips) sizes[player] = radius
+        }
         private val audiences = mutableMapOf<ServerLevel, MutableMap<UUID, Set<ServerPlayer>>>()
 
         private fun hint(player: ServerPlayer, key: String) =
             player.sendOverlayMessage(Component.translatable("item.axiombreaker.grasp.$key"))
 
         private fun watching(player: ServerPlayer, mark: GraspMark): Boolean {
-            if (player.position().distanceToSqr(Grasp.center(mark.anchor)) > 128.0 * 128.0) return false
-            for (x in intArrayOf(-Grasp.RADIUS, Grasp.RADIUS)) for (z in intArrayOf(-Grasp.RADIUS, Grasp.RADIUS)) {
-                if (!RiftSight.tracked(player, mark.anchor.offset(x, 0, z))) return false
+            if (!inRange(player, mark, true)) return false
+            val r = mark.radius
+            for (x in ((mark.anchor.x - r) shr 4)..((mark.anchor.x + r) shr 4)) {
+                for (z in ((mark.anchor.z - r) shr 4)..((mark.anchor.z + r) shr 4)) {
+                    if (!RiftSight.tracked(player, x, z)) return false
+                }
             }
             return true
         }
@@ -79,6 +94,7 @@ internal class GraspStaff(properties: Properties, private val busy: (ServerPlaye
         }
 
         fun refresh(level: ServerLevel) {
+            GraspExcavation.advance(level)
             if (level.gameTime % 10L != 0L) return
             val data = GraspData.existing(level) ?: return
             val active = grips.values.filter { it.level === level }.mapTo(mutableSetOf()) { it.player.uuid }
@@ -116,6 +132,8 @@ internal class GraspStaff(properties: Properties, private val busy: (ServerPlaye
 
         fun clear() {
             grips.clear()
+            sizes.clear()
+            GraspExcavation.clear()
             audiences.clear()
             GraspData.clear()
         }
@@ -146,8 +164,7 @@ internal class GraspStaff(properties: Properties, private val busy: (ServerPlaye
             // Waking suspended sand is a world edit. Only wake blocks the
             // caster can still reach, see and interact with in this dimension.
             val gravity = mark.cells.filterValues { it.block is FallingBlock }
-            if (gravity.isNotEmpty() && (player.eyePosition.distanceToSqr(Grasp.center(mark.anchor)) >
-                    Grasp.REACH * Grasp.REACH || gravity.keys.any { !sight.valid(it) })) {
+            if (gravity.isNotEmpty() && (!inRange(player, mark, true) || gravity.keys.any { !sight.valid(it) })) {
                 hint(player, "gravity")
                 return InteractionResult.FAIL
             }
@@ -162,15 +179,14 @@ internal class GraspStaff(properties: Properties, private val busy: (ServerPlaye
             return InteractionResult.CONSUME
         }
         val grip = if (mark == null) {
-            val selection = GraspTerrain.select(player, sight, data)
+            val selection = GraspTerrain.select(player, sight, data, sizes[player] ?: Grasp.RADIUS)
             if (selection == null) {
                 hint(player, "selection")
                 return InteractionResult.FAIL
             }
             GraspGrip(player, hand, stack, sight, selection.first, selection.second)
         } else {
-            if (!watching(player, mark) || mark.cells.keys.any { !sight.valid(it) } ||
-                player.eyePosition.distanceToSqr(Grasp.center(mark.anchor)) > Grasp.REACH * Grasp.REACH) {
+            if (!watching(player, mark) || mark.cells.keys.any { !sight.valid(it) }) {
                 hint(player, "distant")
                 return InteractionResult.FAIL
             }
@@ -212,6 +228,10 @@ internal class GraspStaff(properties: Properties, private val busy: (ServerPlaye
             val mark = grip.mark
             val amount = Grasp.portion(Grasp.HOLD - remainingTime, mark.total, grip.order, mark.cells)
             if (amount == 0 || data[entity.uuid] !== mark) return false
+            if (amount > 1 && !GraspExcavation.available(world)) {
+                hint(entity, "busy")
+                return false
+            }
             val converted = GraspTerrain.consume(grip, amount)
             if (converted == 0) {
                 hint(entity, "blocked")

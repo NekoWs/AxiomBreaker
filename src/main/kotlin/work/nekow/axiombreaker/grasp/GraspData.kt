@@ -18,7 +18,8 @@ import java.util.function.Supplier
 /** Only a reference to the real, already placed terrain survives a save. A
  * mark can never restore a block, even after a crash or an external edit. */
 internal class GraspMark(
-    val anchor: BlockPos, val lift: Int, val total: Int, val cells: MutableMap<BlockPos, BlockState>
+    val anchor: BlockPos, val lift: Int, val total: Int, val cells: MutableMap<BlockPos, BlockState>,
+    val radius: Int = 4
 ) {
     fun prune(level: ServerLevel, removed: (BlockPos) -> Unit = {}): Boolean = cells.entries.removeIf { (pos, state) ->
         val chunk = level.chunkSource.getChunkNow(pos.x shr 4, pos.z shr 4)
@@ -33,7 +34,7 @@ internal class GraspMark(
             b.group(BlockPos.CODEC.fieldOf("pos").forGetter(Cell::pos),
                 BlockState.CODEC.fieldOf("state").forGetter(Cell::state)).apply(b, ::Cell)
         }
-        val codec: Codec<GraspMark> = RecordCodecBuilder.create { b ->
+        private val legacy: Codec<GraspMark> = RecordCodecBuilder.create { b ->
             b.group(BlockPos.CODEC.fieldOf("anchor").forGetter(GraspMark::anchor),
                 Codec.intRange(1, Grasp.RISE).fieldOf("lift").forGetter(GraspMark::lift),
                 Codec.intRange(1, Grasp.CAPACITY).fieldOf("total").forGetter(GraspMark::total),
@@ -46,6 +47,47 @@ internal class GraspMark(
                     GraspMark(anchor, lift, total, cells)
                 }
         }
+
+        // Encode block states once per palette, not hundreds of thousands
+        // of times in the data file. Indices are relative to the placed anchor.
+        private class Volume(val palette: List<BlockState>, val offsets: IntArray)
+        private val volume = RecordCodecBuilder.create<Volume> { b ->
+            b.group(BlockState.CODEC.listOf(1, Grasp.CAPACITY).fieldOf("palette").forGetter(Volume::palette),
+                Codec.INT_STREAM.fieldOf("offsets").forGetter { v -> java.util.Arrays.stream(v.offsets) }
+            ).apply(b) { palette, stream -> Volume(palette, stream.limit(2L * Grasp.CAPACITY + 1).toArray()) }
+        }
+
+        private fun pack(mark: GraspMark): Volume {
+            val ids = linkedMapOf<BlockState, Int>()
+            val offsets = IntArray(mark.cells.size * 2)
+            var i = 0
+            for ((pos, state) in mark.cells) {
+                offsets[i++] = Grasp.index(mark.anchor, pos)
+                offsets[i++] = ids.getOrPut(state) { ids.size }
+            }
+            return Volume(ids.keys.toList(), offsets)
+        }
+
+        private val compact = RecordCodecBuilder.create<GraspMark> { b ->
+            b.group(BlockPos.CODEC.fieldOf("anchor").forGetter(GraspMark::anchor),
+                Codec.intRange(1, Grasp.RISE).fieldOf("lift").forGetter(GraspMark::lift),
+                Codec.intRange(1, Grasp.CAPACITY).fieldOf("total").forGetter(GraspMark::total),
+                Codec.intRange(1, Grasp.RADIUS).fieldOf("radius").forGetter(GraspMark::radius),
+                volume.fieldOf("volume").forGetter(::pack)
+            ).apply(b) { anchor, lift, total, radius, v ->
+                val cells = linkedMapOf<BlockPos, BlockState>()
+                for (i in 0 until minOf(v.offsets.size - 1, total * 2) step 2) {
+                    val index = v.offsets[i]
+                    if (index !in 0 until Grasp.CAPACITY) continue
+                    val state = v.palette.getOrNull(v.offsets[i + 1]) ?: continue
+                    val pos = Grasp.position(anchor, index)
+                    if (!state.isAir && !state.hasBlockEntity() && kotlin.math.abs(pos.x - anchor.x) <= radius &&
+                        kotlin.math.abs(pos.z - anchor.z) <= radius) cells[pos] = state
+                }
+                GraspMark(anchor, lift, total, cells, radius)
+            }
+        }
+        val codec: Codec<GraspMark> = Codec.withAlternative(compact, legacy)
     }
 }
 
@@ -61,6 +103,10 @@ internal class GraspData(private val marks: MutableMap<UUID, GraspMark> = linked
     val owners get() = marks.keys
 
     operator fun set(owner: UUID, mark: GraspMark?) {
+        if (mark != null && marks[owner] === mark && mark.cells.isNotEmpty()) {
+            setDirty()
+            return
+        }
         marks[owner]?.cells?.keys?.forEach { index.remove(it.asLong()) }
         if (mark == null || mark.cells.isEmpty()) marks.remove(owner) else marks[owner] = mark
         mark?.cells?.keys?.forEach { index.put(it.asLong(), owner) }
@@ -111,7 +157,7 @@ internal class GraspData(private val marks: MutableMap<UUID, GraspMark> = linked
 
     companion object {
         private val codec = Codec.unboundedMap(UUIDUtil.STRING_CODEC, GraspMark.codec)
-            .xmap({ GraspData(it.toMutableMap()) }, { it.marks })
+            .xmap({ saved -> GraspData(saved.filterValues { it.cells.isNotEmpty() }.toMutableMap()) }, { it.marks })
         private val type = SavedDataType(Identifier.fromNamespaceAndPath("axiombreaker", "grasp"),
             Supplier { GraspData() }, codec)
         // The hot block-change hook must never ask storage to load a file.
@@ -124,7 +170,9 @@ internal class GraspData(private val marks: MutableMap<UUID, GraspMark> = linked
         fun existing(level: ServerLevel) = attached[level]
         fun get(level: ServerLevel): GraspData = attached.getOrPut(level) { level.dataStorage.computeIfAbsent(type) }
         fun onChange(level: ServerLevel, pos: BlockPos, old: BlockState, state: BlockState) {
-            if (old !== state && !level.restoringBlockSnapshots) attached[level]?.changed(pos, old, state)
+            if (old === state || level.restoringBlockSnapshots) return
+            if (!state.isAir) GraspExcavation.changed(level, pos)
+            attached[level]?.changed(pos, old, state)
         }
         fun bound(level: ServerLevel, pos: BlockPos) = attached[level]?.marked(pos) == true
         fun clear() = attached.clear()

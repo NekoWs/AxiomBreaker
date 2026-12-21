@@ -42,8 +42,8 @@ import java.util.Optional
 
 internal object Voices {
     val registry = DeferredRegister.create(Registries.SOUND_EVENT, "axiombreaker")
-    private fun cue(name: String) = registry.register(name) { id: Identifier ->
-        SoundEvent.createFixedRangeEvent(id, 128f)
+    private fun cue(name: String, range: Float = 128f) = registry.register(name) { id: Identifier ->
+        SoundEvent.createFixedRangeEvent(id, range)
     }
     class Chant(prefix: String) {
         val edict = cue(prefix + "edict")
@@ -68,12 +68,13 @@ internal object Voices {
     val cleave = cue("rift_cleave")
     val slide = cue("rift_slide")
     val aftershock = cue("rift_echo")
-    val graspLock = cue("grasp_lock")
-    val graspLift = cue("grasp_lift")
-    val graspLand = cue("grasp_land")
-    val graspCharge = cue("grasp_charge")
-    val graspFire = cue("grasp_fire")
-    val graspBlast = cue("grasp_blast")
+    val graspLock = cue("grasp_lock", 256f)
+    val graspLift = cue("grasp_lift", 256f)
+    val graspSever = cue("grasp_sever", 384f)
+    val graspLand = cue("grasp_land", 256f)
+    val graspCharge = cue("grasp_charge", 384f)
+    val graspFire = cue("grasp_fire", 384f)
+    val graspBlast = cue("grasp_blast", 384f)
 }
 
 @Mod("axiombreaker")

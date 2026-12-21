@@ -73,8 +73,8 @@ internal object GlassOptics {
                          val color: Int, val angle: Float, val crack: Float) {
         // A full-screen impact is composited last, over all ordinary lenses.
         val depth = when (color ushr 16 and 255) {
-            12, 17 -> -1.0
-            19, 20 -> Double.MAX_VALUE
+            12, 17, 22 -> -1.0
+            19, 20, 23, 24 -> Double.MAX_VALUE
             else -> a.lengthSqr() + b.lengthSqr() + c.lengthSqr()
         }
     }
@@ -151,7 +151,7 @@ internal object GlassOptics {
         fun face(a: Vec3, b: Vec3, c: Vec3, uv: PrismMotion.Face) {
             batch.add(Facet(a, b, c, uv, color, time.toFloat(), detail.toFloat()))
         }
-        if (mode == 17 || mode == 19 || mode == 20) {
+        if (mode == 17 || mode == 19 || mode == 20 || mode in 22..24) {
             face(p, p, p, PrismMotion.Face(0, 1, 2))
             return
         }

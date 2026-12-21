@@ -31,9 +31,14 @@ internal data class GraspSignal(
                 buf.writeByte(packet.lift)
                 buf.writeVarInt(packet.total)
                 buf.writeVarInt(packet.positions.size)
+                // Zig-zag deltas cost one byte along a conversion row. Even
+                // worst-case jumps fit in three bytes per cell at 65×81×65.
+                var previous = 0
                 for (packed in packet.positions) {
-                    val p = BlockPos.of(packed).subtract(packet.anchor)
-                    buf.writeShort(((p.x + 4) shl 9) or ((p.z + 4) shl 5) or (p.y + 8))
+                    val index = Grasp.index(packet.anchor, BlockPos.of(packed))
+                    val delta = index - previous
+                    buf.writeVarInt((delta shl 1) xor (delta shr 31))
+                    previous = index
                 }
                 if (packet.phase == Phase.LIFT) {
                     buf.writeFloat(packet.pitch)
@@ -53,11 +58,11 @@ internal data class GraspSignal(
                 val total = buf.readVarInt()
                 val count = buf.readVarInt()
                 require(count in 0..Grasp.CAPACITY && lift in 0..Grasp.RISE && total in count..Grasp.CAPACITY)
+                var index = 0
                 val cells = LongArray(count) {
-                    val offset = buf.readUnsignedShort()
-                    val pos = anchor.offset((offset shr 9) - 4, (offset and 31) - 8, (offset shr 5 and 15) - 4)
-                    require(Grasp.inside(anchor, pos))
-                    pos.asLong()
+                    val delta = buf.readVarInt()
+                    index += (delta ushr 1) xor -(delta and 1)
+                    Grasp.position(anchor, index).asLong()
                 }
                 return GraspSignal(owner, phase, anchor, lift, total, cells,
                     if (phase == Phase.LIFT) buf.readFloat() else 0f,
@@ -80,11 +85,22 @@ internal data class GraspSignal(
             registry.playToServer(GraspControl.TYPE, GraspControl.codec) { packet, context ->
                 context.enqueueWork { GraspStaff.control(context.player() as ServerPlayer, packet) }
             }
+            registry.playToServer(GraspScale.TYPE, GraspScale.codec) { packet, context ->
+                context.enqueueWork { GraspStaff.scale(context.player() as ServerPlayer, packet.radius) }
+            }
         }
     }
 }
 
 private fun id(path: String) = Identifier.fromNamespaceAndPath("axiombreaker", path)
+
+internal data class GraspScale(val radius: Int) : CustomPacketPayload {
+    override fun type() = TYPE
+    companion object {
+        val TYPE = CustomPacketPayload.Type<GraspScale>(id("grasp_scale"))
+        val codec = StreamCodec.composite(ByteBufCodecs.VAR_INT, GraspScale::radius, ::GraspScale)
+    }
+}
 
 internal data class GraspShot(
     val owner: UUID, val core: Vec3, val end: Vec3, val amount: Int, val impact: Boolean

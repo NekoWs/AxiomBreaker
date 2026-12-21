@@ -79,13 +79,15 @@ internal object RiftProjection {
     private var world: ClientLevel? = null
     private var view: ViewArea? = null
     private val dirty = LongOpenHashSet()
+    private val asynchronous = LongOpenHashSet()
     private val waiting = LongOpenHashSet()
     private val appended = ArrayList<RenderSection>()
-    private class Rebuild(val section: RenderSection, val started: Long) {
+    private class Rebuild(val section: RenderSection, val started: Long, val synchronous: Boolean) {
         private val old = section.getSectionMesh()
         var refresh = false
         var forced = false
-        fun due(now: Long) = now - started >= (RiftClient.IMPACT_MS - 30) * 1_000_000L
+        fun expired(now: Long) = !synchronous && now - started > 750_000_000L
+        fun due(now: Long) = synchronous && now - started >= (RiftClient.IMPACT_MS - 30) * 1_000_000L
         fun uploaded(): Boolean {
             val mesh = section.getSectionMesh()
             if (mesh === CompiledSectionMesh.EMPTY)
@@ -132,20 +134,36 @@ internal object RiftProjection {
     }
 
     fun show(level: ClientLevel, plan: RiftPreview, lifetime: Long = RiftTerrain.LIFETIME + 40L) {
+        show(level, plan.id, lifetime, plan.air.size, { BlockPos.of(plan.air[it]) }, null)
+    }
+
+    // Use the exact same snapshot for the hole and the moving shell.
+    // Re-reading a mountain here also meant allocating a second position
+    // object for every block on the first frame of the gesture.
+    fun showLift(level: ClientLevel, id: Long, lifetime: Long, positions: List<BlockPos>, states: Array<BlockState>) {
+        show(level, id, lifetime, positions.size, positions::get, states)
+    }
+
+    private inline fun show(level: ClientLevel, id: Long, lifetime: Long, count: Int,
+                            at: (Int) -> BlockPos, states: Array<BlockState>?) {
         if (world !== level) reset()
         world = level
-        val cut = Cut(plan.id, level, level.gameTime + lifetime)
+        val cut = Cut(id, level, level.gameTime + lifetime)
         var previous = Long.MIN_VALUE
         var patch: Patch? = null
-        for (packed in plan.air) {
-            val pos = BlockPos.of(packed)
+        for (i in 0 until count) {
+            val pos = at(i)
             val node = SectionPos.asLong(pos)
             if (node != previous) {
                 previous = node
-                patch = if (level.isLoaded(pos)) cut.sections.getOrPut(node) { Patch(level.getChunkAt(pos)) } else null
+                patch = cut.sections.get(node)
+                if (patch == null && level.isLoaded(pos)) {
+                    patch = Patch(level.getChunkAt(pos))
+                    cut.sections.put(node, patch)
+                }
             }
             val section = patch ?: continue
-            val before = section.chunk.getBlockState(pos)
+            val before = states?.get(i) ?: section.chunk.getBlockState(pos)
             if (before.isAir) continue
             section.add(Cell(pos, before))
             SectionPos.aroundAndAtBlockPos(pos) { cut.touched.add(it) }
@@ -191,6 +209,7 @@ internal object RiftProjection {
         for (pos in positions) nodes.add(SectionPos.blockToSection(pos))
         settling = settling + (id to nodes)
         dirty.addAll(nodes)
+        if (id < 0) asynchronous.addAll(nodes)
     }
 
     fun uploaded(id: Long) = settling.get(id)?.none { dirty.contains(it) || pending.containsKey(it) } != false
@@ -235,6 +254,7 @@ internal object RiftProjection {
         val cut = cuts.firstOrNull { it.id == id } ?: return
         cuts = cuts - cut
         if (cut.level !== Minecraft.getInstance().level) return
+        if (id < 0) asynchronous.addAll(cut.touched)
         // Let vanilla relight the finished terrain. Only cancellations or
         // changed blocks require an immediate geometry correction.
         cut.touched.forEach { key: Long ->
@@ -254,6 +274,7 @@ internal object RiftProjection {
         view = null
         cuts = emptyList()
         dirty.clear()
+        asynchronous.clear()
         waiting.clear()
         appended.clear()
         pending.clear()
@@ -325,11 +346,15 @@ internal object RiftProjection {
             }
             val extra = ClientHooks.gatherAdditionalRenderers(section.renderOrigin, event.level)
             val region = cache.createRegion(event.level, key)
-            if (section.getSectionMesh() !== CompiledSectionMesh.EMPTY || projected(key))
-                pending.put(key, Rebuild(section, now))
+            if (section.getSectionMesh() !== CompiledSectionMesh.EMPTY || projected(key)) {
+                val async = asynchronous.contains(key) || cuts.any { it.id < 0 && it.touched.contains(key) } ||
+                    settling.any { it.key < 0 && it.value.contains(key) }
+                pending.put(key, Rebuild(section, now, !async))
+            }
             section.compileAsync(region, extra)
         }
         dirty.clear()
+        asynchronous.clear()
     }
 
     private fun visibleNodes(event: ExtractLevelRenderStateEvent, area: ViewArea): LongOpenHashSet {
@@ -380,6 +405,13 @@ internal object RiftProjection {
                 continue
             }
             if (!task.uploaded()) {
+                // An empty mesh may stay EMPTY forever. Release the normal
+                // terrain update path if a worker was cancelled or coalesced.
+                if (task.expired(now)) {
+                    refresh(key)
+                    tasks.remove()
+                    continue
+                }
                 // Reserve the last part of the 146 ms beat for meshes that
                 // couldn't finish on the worker pool.
                 if (!task.due(now)) continue

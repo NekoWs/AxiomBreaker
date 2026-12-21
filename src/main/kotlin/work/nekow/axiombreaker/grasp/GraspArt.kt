@@ -17,9 +17,9 @@ internal class GraspArt(frame: ProceduralFrame, origin: Vec3) : GraspBrush(frame
         p.add(-x, .0, -z), p.add(x, .0, -z), p.add(x, .0, z), p.add(-x, .0, z)
     )
 
-    fun selection(pos: BlockPos) {
+    fun selection(pos: BlockPos, radius: Int = Grasp.RADIUS) {
         val p = Vec3.atCenterOf(pos).add(.0, .546, .0)
-        val corners = square(p, 4.5, 4.5)
+        val corners = square(p, radius + .5, radius + .5)
         val w = max(.034, p.distanceTo(camera) * .00175)
         frame.layer("selection", alpha, ProceduralPriority.OUTLINE) { c ->
             for (i in corners.indices) {
@@ -70,10 +70,18 @@ internal class GraspArt(frame: ProceduralFrame, origin: Vec3) : GraspBrush(frame
             }
         }
         if (field.lifting || landing && t < 16) {
-            val pos = field.center.add(.0, 4.56, .0)
             frame.layer("incision", glow, ProceduralPriority.OUTLINE) { c ->
-                if (field.lifting) incision(c, pos, h, surge)
-                else settle(c, pos)
+                if (field.lifting) incision(c, Vec3.atCenterOf(field.signal.anchor).add(.0, .55, .0), h, surge, box?.xsize?.times(.5) ?: 4.5)
+                else if (box != null) settle(c, box.center.add(.0, box.ysize * .5, .0), box.xsize * .5, box.ysize)
+            }
+        }
+        if ((field.lifting || landing) && box != null && field.severAge in .0..1.1) {
+            sever(box, field.severAge)
+            if (field.signal.owner == Minecraft.getInstance().player?.uuid && field.severAge < .39) {
+                val pos = box.center.add(.0, -box.ysize * .5, .0)
+                val glint = if (Minecraft.getInstance().options.hideLightningFlash().get()) .0 else 1.0
+                GlassOptics.grasp(22, pos, Vec3.ZERO, Vec3.ZERO, field.severAge, glint,
+                    effects * (1 - ease(field.severAge / .39)))
             }
         }
         if (field.charging) charge(field)
@@ -104,7 +112,7 @@ internal class GraspArt(frame: ProceduralFrame, origin: Vec3) : GraspBrush(frame
                 val u = (t * .025 + index * .227) % 1
                 if (lit) {
                     c.stroke(a, b, w * 7.2, BLUE, .21 + surge * .19)
-                    c.stroke(a, b, w * 3.3, CYAN, .33 + surge * .2)
+                    c.stroke(a, b, w * 3.3, if (charging && index in 4..7) GOLD else CYAN, .33 + surge * .2)
                     c.stroke(a, b, w, WHITE, .78)
                     c.stroke(a.lerp(b, max(.0, u - .24)), a.lerp(b, u), w * 1.2, tint, .0, w * 2.5, .88)
                     c.star(a.lerp(b, u), w * 2.8, tint, sin(PI * u))
@@ -154,8 +162,8 @@ internal class GraspArt(frame: ProceduralFrame, origin: Vec3) : GraspBrush(frame
                 val d = .36 + noise(43 + index) * (1.8 + speed * 1.12)
                 val anchor = edge.add(out.scale(d)).add(.0, (u - .5) * altitude, .0)
                 val a = impulse * sin(PI * u).pow(.6)
-                val length = .4 + noise(index + 52) * 1.56
-                if (!crowded || j % 2 == 0) {
+                val length = (.4 + noise(index + 52) * 1.56) * max(1.0, box.xsize / 9)
+                if (j % 3 == 0 && (!crowded || j % 2 == 0)) {
                     val thickness = .05 + .22 * noise(74 + index)
                     GlassOptics.grasp(21, anchor, right.scale(length), up.scale(thickness), h, seed, a * effects)
                 }
@@ -189,8 +197,8 @@ internal class GraspArt(frame: ProceduralFrame, origin: Vec3) : GraspBrush(frame
         }
     }
 
-    private fun incision(c: ProceduralCanvas, p: Vec3, height: Double, speed: Double) {
-        val corners = square(p, 4.56, 4.56)
+    private fun incision(c: ProceduralCanvas, p: Vec3, height: Double, speed: Double, radius: Double) {
+        val corners = square(p, radius, radius)
         val strength = .35 + .65 * ease(height / 2.4)
         for (i in 0..3) {
             val a = corners[i]
@@ -219,13 +227,13 @@ internal class GraspArt(frame: ProceduralFrame, origin: Vec3) : GraspBrush(frame
         }
     }
 
-    private fun settle(c: ProceduralCanvas, pos: Vec3) {
+    private fun settle(c: ProceduralCanvas, pos: Vec3, radius: Double, depth: Double) {
         for (j in 0..2) {
             val u = (t - j * 1.65) / 12.0
             if (u !in .0..1.0) continue
-            val r = 4.55 + (1 - (1 - u).pow(3)) * (6.4 - 1.45 * j)
+            val r = radius + (1 - (1 - u).pow(3)) * (6.4 - 1.45 * j)
             val a = (1 - u).pow(1.7)
-            for (y in listOf(.0, -9.0)) {
+            for (y in listOf(.0, -depth)) {
                 val corners = square(pos.add(.0, y, .0), r, r)
                 for (i in 0..3) {
                     val from = corners[i]
@@ -238,65 +246,93 @@ internal class GraspArt(frame: ProceduralFrame, origin: Vec3) : GraspBrush(frame
         }
     }
 
+    private fun sever(box: AABB, age: Double) {
+        val base = box.center.add(.0, -.5 * box.ysize, .0)
+        val radius = box.xsize * .5
+        val fade = exp(-5.6 * age)
+        val expansion = radius * (1.0 + 2.4 * (1 - exp(-6.0 * age)))
+        billboard(15, base, expansion * 1.25, age * 20, 1.0, effects * fade)
+        frame.layer("sever", glow, ProceduralPriority.OUTLINE) { c ->
+            val corners = square(base, radius, box.zsize * .5)
+            for (i in corners.indices) {
+                val from = corners[i]
+                val to = corners[(i + 1) % 4]
+                val side = to.subtract(from).normalize()
+                val outward = from.lerp(to, .5).subtract(base).normalize()
+                val extent = radius * (.6 + 2.4 * age)
+                val a = from.subtract(side.scale(extent))
+                val b = to.add(side.scale(extent))
+                c.stroke(a, b, radius * .22 * fade, BLUE, .72 * fade)
+                c.stroke(a, b, radius * .063 * fade, CYAN, fade)
+                c.stroke(a, b, max(.03, radius * .009 * fade), WHITE, fade)
+                val sweep = outward.scale(expansion - radius)
+                c.stroke(from.add(sweep), to.add(sweep), radius * .035 * fade, ICE, fade)
+                c.star(from, radius * .13 * fade, ICE, fade, 2.5)
+                for (j in 0..22) {
+                    val f = noise(i * 31 + j * 71)
+                    val p = from.lerp(to, f).add(outward.scale(radius * age * (1 + f * 2)))
+                    c.stroke(p, p.add(outward.scale(radius * (.11 + f * .25))), radius * .008, ICE, fade, .0, .0)
+                }
+            }
+        }
+    }
+
     private fun charge(field: GraspClient.Field) {
         val at = field.core
         val amount = field.count
-        val f = field.fraction
-        val r = .22 + 1.25 * sqrt(amount.toDouble() / field.signal.total) + .25 * sqrt(f)
+        if (amount <= 0) return
+        val f = field.fraction.coerceIn(.0, 1.0)
+        val power = Grasp.power(amount)
+        val compression = ease((f - .79) / .21)
+        val span = 2.4 + 13 * power
+        val r = span * (1 - .94 * compression) * (1 - .76 * field.collapse)
         val (right, up) = basis(at)
-        val front = right.cross(up)
-        val core = at.add(front.scale(.08))
+        if (effects > .0)
+            GlassOptics.grasp(20, at, Vec3.ZERO, Vec3.ZERO, t, power, effects * (.48 + .52 * sqrt(f)))
         if (effects > .0 && field.signal.owner == Minecraft.getInstance().player?.uuid)
-            GlassOptics.grasp(20, core, Vec3.ZERO, Vec3.ZERO, t, sqrt(f), effects)
-        billboard(14, core, 4.65 * r, t, f, .93)
-        val time = field.elapsed + t % 1.0
+            GlassOptics.grasp(23, at, Vec3.ZERO, Vec3.ZERO, t, compression,
+                effects * (.14 + .76 * sqrt(f)) * (1 - .74 * field.collapse))
+        billboard(14, at, r * 4.8, t, f, 1.0)
         frame.layer("conversion", glow, ProceduralPriority.OUTLINE) { c ->
-            val total = field.signal.total
-            val first = Grasp.converted((time - 10.0).toInt(), total, amount)
-            for (i in first until amount step if (crowded) 3 else 1) {
-                val u = (time - 1 - i * (Grasp.DRAW - 1.0) / max(1, total - 1)) / 8.7
-                if (u !in .0..1.0) continue
-                val start = Vec3.atCenterOf(field.order[i])
-                val seed = (i + 807) * 17
-                val side = (noise(seed) - .5) * 3.65
-                val bow = Vec3(side, .5 + 2.1 * noise(seed + 2), (noise(seed + 4) - .5) * 3.8)
-                val col = if (i % 4 == 0) GOLD else CYAN
-                fun path(k: Double): Vec3 = start.lerp(at, ease(k)).add(bow.scale(sin(PI * k)))
+            // Sample recently consumed voxels at a fixed cost, independent of selection size.
+            val first = Grasp.converted((field.elapsed - 11).coerceAtLeast(0), field.signal.total, field.order.size)
+            val count = amount - first
+            val budget = if (crowded) 68 else 144
+            if (count > 0) for (i in 0 until min(count, budget)) {
+                val seed = i * 43 + 91
+                val index = first + ((i + noise(seed)) * count / min(count, budget)).toInt().coerceAtMost(count - 1)
+                val start = Vec3.atCenterOf(field.order[index])
+                val u = ((t * (.035 + .023 * noise(seed + 4))) + noise(seed)) % 1
+                val bow = right.scale((noise(seed + 5) - .5) * span * 2).add(up.scale((noise(seed + 7) - .5) * span))
+                fun path(v: Double) = start.lerp(at, ease(v)).add(bow.scale(sin(PI * v)))
+                val strength = sin(PI * u) * (1 - .85 * compression)
                 val p = path(u)
-                val strength = sin(PI * u).pow(.4)
-                val w = .046 + .044 * noise(seed + 5)
-                c.spark(p, w * 1.68, if (u < .32) PEARL else WHITE, strength)
-                if (u < .19) c.star(start, .32, col, 1 - u / .19)
-                var head = p
-                for (j in 1..6) {
-                    val back = path(max(.0, u - j * .034))
-                    val k = 1.0 - j / 7.0
-                    c.stroke(head, back, w * k * 3.2, BLUE, .36 * k * strength)
-                    c.stroke(head, back, w * k, if (j < 3) WHITE else col, k * strength)
-                    head = back
-                }
+                val q = path(max(.0, u - .045))
+                val w = .07 + .2 * power
+                c.stroke(p, q, w * 4, BLUE, strength * .64, .0, .0)
+                c.stroke(p, q, w, if (i % 3 == 0) PEARL else WHITE, strength, .0, .0)
+                c.spark(p, w * 1.2, WHITE, strength)
             }
-            for (i in 0..2) {
-                val a = 1.047 * i + .047 * t
-                val major = right.scale(cos(a)).add(up.scale(sin(a)))
-                val minor = up.scale(.38 * cos(a)).subtract(right.scale(.38 * sin(a))).add(front.scale(.925))
-                val radius = r * (1.55 + i * .29)
-                val col = if (i == 0) GOLD else ICE
-                val phase = t * (.17 + i * .033)
-                c.ring(at, major, minor, radius, .048 + .016 * f, col, .83, phase)
-                c.ring(at, major, minor, radius, .19, col, .63, phase - 1.7, .29, 28)
-                c.star(at.add(major.scale(cos(phase) * radius)).add(minor.scale(sin(phase) * radius)), .19, col, 1.0)
+            // Radial corona is drawn inward as the material reaches peak density.
+            for (i in 0..if (crowded) 45 else 106) {
+                val u = (noise(i * 11) + t * (.022 + .04 * noise(i * 71))) % 1
+                val theta = noise(i * 39) * TAU + .02 * t
+                val direction = right.scale(cos(theta)).add(up.scale(sin(theta)))
+                val distance = r + span * (.22 + noise(i * 21) * 1.9) * (1 - u)
+                val p = at.add(direction.scale(distance))
+                val tip = at.add(direction.scale(distance + span * (.07 + .3 * noise(i + 13))))
+                val k = sin(PI * u) * (1 - .78 * compression)
+                c.stroke(p, tip, .025 + .14 * power, if (i % 4 == 0) GOLD else ICE, k, .0, .0)
             }
-            for (i in 1..if (crowded) 90 else 265) {
-                val u = (noise(i * 11) + .024 * t * (1 + noise(i * 31))) % 1
-                val angle = noise(i * 7) * TAU + u * 3.7
-                val d = r + (1 - u).pow(2) * (3.8 + 3.5 * f)
-                val p = at.add(right.scale(d * cos(angle))).add(up.scale(d * .87 * sin(angle)))
-                    .add(front.scale((noise(i + 22) - .5) * d))
-                c.spark(p, (.018 + .083 * noise(i + 2)) * sin(PI * u), if (i % 5 == 0) GOLD else ICE, .93)
+            c.disc(at, right, up, r * .38, WHITE, 1.0, .92, 48)
+            c.star(at, max(.21, r * .37), CYAN, .93, 3.4 + 5.5 * compression)
+            // The mass collapses to a pinprick, but diffraction extends
+            // far beyond it, so a full core is legible even across a valley.
+            for (sign in signs) {
+                val end = at.add(right.scale(sign * span * (1.6 + compression * 2.8)))
+                c.stroke(at, end, span * .107, BLUE, .72, .0, .0)
+                c.stroke(at, end, span * .026, WHITE, .99, .0, .0)
             }
-            c.disc(core, right, up, r, WHITE, 1.0, .88, 40)
-            c.star(core, r * 1.33, CYAN, .94, 1.4)
         }
     }
 }

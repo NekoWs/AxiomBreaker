@@ -1,0 +1,143 @@
+package work.nekow.axiombreaker.grasp
+
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap
+import net.minecraft.core.BlockPos
+import net.minecraft.core.SectionPos
+import net.minecraft.server.level.ServerLevel
+import net.minecraft.world.level.block.state.BlockState
+import net.minecraft.world.phys.Vec3
+import work.nekow.axiombreaker.Stasis
+import java.util.BitSet
+import kotlin.math.abs
+
+/** Destruction travels outwards through already tracked chunk sections.
+ * Only one small batch owns block snapshots at a time. */
+internal object GraspExcavation {
+    private const val MAX_PENDING = 4
+    private const val PER_TICK = 24576
+    private const val BUDGET_NANOS = 15_000_000L
+    private const val SLICE = 4
+    private const val DEPTH_SCALE = .62
+    private val pending = mutableMapOf<ServerLevel, ArrayDeque<Job>>()
+
+    private class Piece(val x: Int, val y: Int, val z: Int, val section: Int, val priority: Double)
+
+    private class Job(val grip: GraspGrip, val center: Vec3, val radius: Double) {
+        private val player = grip.player
+        private val radiusSquared = radius * radius
+
+        val pieces = ArrayDeque<Piece>()
+        private val edits = Long2ObjectOpenHashMap<BitSet>()
+
+        // A slow shock front must never collect a block placed after the
+        // shot. A bit per changed position also covers same-block rebuilds.
+        fun protect(pos: BlockPos) {
+            if (pos.distToCenterSqr(center) > (radius + 2) * (radius + 2)) return
+            edits.getOrPut(SectionPos.asLong(pos)) { BitSet(4096) }
+                .set(SectionPos.sectionRelativePos(pos).toInt())
+        }
+
+        private fun original(pos: BlockPos) = edits.get(SectionPos.asLong(pos))
+            ?.get(SectionPos.sectionRelativePos(pos).toInt()) != true
+
+        init {
+            val candidates = ArrayList<Piece>()
+            for (chunk in grip.sight.loaded) {
+                val x = chunk.pos.x shl 4
+                val z = chunk.pos.z shl 4
+                val dx = distanceToSpan(center.x, x, 16)
+                val dz = distanceToSpan(center.z, z, 16)
+                if (dx * dx + dz * dz > radiusSquared) continue
+                for ((index, section) in chunk.sections.withIndex()) {
+                    if (section.hasOnlyAir()) continue
+                    val base = chunk.getSectionYFromSectionIndex(index) shl 4
+                    for (y in base until base + 16 step SLICE) {
+                        val dy = distanceToSpan(center.y, y, SLICE)
+                        val vertical = if (y + SLICE <= center.y) dy / DEPTH_SCALE else dy
+                        if (dx * dx + dz * dz + vertical * vertical > radiusSquared) continue
+                        // Open the near-surface region first, then widen and deepen.
+                        val height = y + SLICE * .5 - center.y
+                        val horizontal = dx * dx + dz * dz
+                        val priority = horizontal + height * height * (if (height < 0) 4.0 else .7)
+                        candidates.add(Piece(x, y, z, index, priority))
+                    }
+                }
+            }
+            pieces.addAll(candidates.sortedBy(Piece::priority))
+        }
+
+        fun valid(level: ServerLevel): Boolean =
+            GraspTerrain.permitted(player, level) && !Stasis.held(player) &&
+                player.eyePosition.distanceToSqr(center) <= 320.0 * 320.0
+
+        fun step(level: ServerLevel) {
+            val piece = pieces.removeFirst()
+            val origin = BlockPos(piece.x, piece.y, piece.z)
+            if (!grip.sight.valid(origin)) return
+            val chunk = grip.sight.chunk(piece.x, piece.z) ?: return
+            val section = chunk.getSection(piece.section)
+            if (section.hasOnlyAir()) return
+            val data = GraspData.existing(level)
+            val cells = linkedMapOf<BlockPos, BlockState>()
+            val pos = BlockPos.MutableBlockPos()
+            for (y in piece.y + SLICE - 1 downTo piece.y) {
+                val delta = y + .5 - center.y
+                val dy = if (delta < 0) delta / DEPTH_SCALE else delta
+                for (x in piece.x until piece.x + 16) for (z in piece.z until piece.z + 16) {
+                    val dx = x + .5 - center.x
+                    val dz = z + .5 - center.z
+                    if (dx * dx + dy * dy + dz * dz > radiusSquared) continue
+                    val state = section.getBlockState(x and 15, y and 15, z and 15)
+                    if (state.isAir) continue
+                    pos.set(x, y, z)
+                    if (!original(pos) || !level.isInWorldBounds(pos) || data?.marked(pos) == true ||
+                        !GraspTerrain.movable(player, pos, state)) continue
+                    cells[pos.immutable()] = state
+                }
+            }
+            if (cells.isNotEmpty()) GraspTerrain.excavate(grip, center, radius, cells, ::original) {
+                valid(level)
+            }
+        }
+    }
+
+    private fun distanceToSpan(point: Double, start: Int, length: Int): Double =
+        abs(point - point.coerceIn(start + .5, start + length - .5))
+
+    fun available(level: ServerLevel) = (pending[level]?.count { it.valid(level) } ?: 0) < MAX_PENDING
+
+    fun changed(level: ServerLevel, pos: BlockPos) {
+        pending[level]?.forEach { it.protect(pos) }
+    }
+
+    fun submit(grip: GraspGrip, center: Vec3, radius: Double) {
+        if (!radius.isFinite() || radius <= 16.0) return
+        val level = grip.level
+        val queue = pending.getOrPut(level) { ArrayDeque() }
+        queue.removeAll { !it.valid(level) }
+        if (queue.size >= MAX_PENDING) return
+        val job = Job(grip, center, radius)
+        if (job.valid(level) && job.pieces.isNotEmpty()) queue.addLast(job)
+        if (queue.isEmpty()) pending.remove(level)
+    }
+
+    fun advance(level: ServerLevel) {
+        val queue = pending[level] ?: return
+        val deadline = System.nanoTime() + BUDGET_NANOS
+        var budget = PER_TICK
+        while (queue.isNotEmpty() && budget > 0 && System.nanoTime() < deadline) {
+            val job = queue.first()
+            if (!job.valid(level)) {
+                queue.removeFirst()
+                continue
+            }
+            job.step(level)
+            queue.removeFirst()
+            budget -= 16 * 16 * SLICE
+            if (job.pieces.isNotEmpty() && job.valid(level)) queue.addLast(job)
+        }
+        if (queue.isEmpty()) pending.remove(level)
+    }
+
+    fun clear() = pending.clear()
+}
