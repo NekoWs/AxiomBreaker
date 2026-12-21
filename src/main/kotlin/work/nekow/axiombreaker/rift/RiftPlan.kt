@@ -6,6 +6,7 @@ import it.unimi.dsi.fastutil.longs.LongOpenHashSet
 import net.minecraft.core.BlockPos
 import net.minecraft.core.Direction
 import net.minecraft.server.level.ServerLevel
+import net.minecraft.tags.BlockTags
 import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.SnowyBlock
 import net.minecraft.world.level.block.state.BlockState
@@ -84,21 +85,42 @@ internal class RiftPlan(private val level: ServerLevel, private val job: Slice) 
             if (!RiftMove.waterCover(state) && !RiftMove.cover(state) && !snowCap(top, state)) break
             top = top.below()
         }
-        // Thin, elevated surfaces belong to the moving banks, not the soil.
-        if ((1..3).any { read(top.below(it))?.isAir != false }) return
+        // Thin floors belong to the moving banks. Ice at ground level is
+        // anchored, so a sheet over an air pocket needs the fault instead.
+        if ((1..3).any { read(top.below(it))?.isAir != false } &&
+            (top.y > floor || read(top)?.`is`(BlockTags.ICE) != true)) return
         val column = ArrayDeque<Part>()
         val layers = cover(top, moving = false)
         // A tall ridge can extend far above the caster. Stop the extra
         // cut as soon as a sloped blade exits the opening.
         val ridge = (top.y - floor).coerceIn(0, 96)
-        for (dy in 0 until minOf(depth + ridge, MAX_EXCAVATION - excavated - layers.size)) {
-            val pos = top.below(dy)
+        var waterDepth = 0
+        var reachedBed = false
+        dig@ for (dy in 0 until depth + ridge) {
+            var pos = top.below(dy + waterDepth)
+            var material = read(pos) ?: break
+            // A frozen river can have several ice shelves. Treat water
+            // beneath each as cover of the next solid layer, just like an
+            // open river. Never cross rock into a buried aquifer.
+            val submerged = RiftMove.waterCover(material)
+            if (submerged) {
+                if (reachedBed || column.lastOrNull()?.state?.`is`(BlockTags.ICE) != true) break
+                do {
+                    if (layers.size + waterDepth >= MAX_COVER) break@dig
+                    waterDepth++
+                    pos = pos.below()
+                    material = read(pos) ?: break@dig
+                } while (RiftMove.waterCover(material))
+            }
             if (dy >= depth && (!plane.inGap(pos) || !cut.contains(Vec3.atCenterOf(pos).subtract(cut.eye), .6))) break
-            val material = read(pos) ?: break
             if (!RiftMove.friable(level, pos, material)) break
+            if (!material.`is`(BlockTags.ICE) && !material.`is`(BlockTags.SNOW)) reachedBed = true
             val part = Part(pos, material)
             if (dy == 0) part.cover = layers
-            else if (material.block is SnowyBlock && RiftMove.snowPack(column.last().state)) {
+            else if (submerged) part.cover = cover(pos, moving = false)
+            if (excavated + part.cost > MAX_EXCAVATION) break
+            excavated += part.cost
+            if (dy > 0 && !submerged && material.block is SnowyBlock && RiftMove.snowPack(column.last().state)) {
                 val snow = column.removeLast()
                 part.cover = listOf(snow) + snow.cover
                 snow.cover = emptyList()
@@ -107,7 +129,6 @@ internal class RiftPlan(private val level: ServerLevel, private val job: Slice) 
         }
         if (column.isEmpty()) return
         job.faults.add(column)
-        excavated += column.sumOf { it.cost }
         // Keep the subsoil out of the move queue even if the fault stops
         // at a veto. An overhanging wall or roof is still free to move.
         ground.put(BlockPos.asLong(top.x, 0, top.z), top.y + layers.size)

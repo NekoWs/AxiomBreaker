@@ -631,9 +631,15 @@ object RiftCheck {
         for (x in cp.x - 2..cp.x + 2) for (z in cp.z - 2..cp.z + 3) level.getChunk(x, z)
         val origin = BlockPos.containing(player.eyePosition)
         val step = BlockPos(11, 6, 0)
+        val ice = listOf(Blocks.ICE, Blocks.PACKED_ICE, Blocks.BLUE_ICE, Blocks.FROSTED_ICE)
         val wall = buildMap {
             for (x in -2..2) for (y in -4..5) put(origin.offset(x, y, 12),
                 if (y < 0) Blocks.GRANITE.defaultBlockState() else Blocks.BRICKS.defaultBlockState())
+            // Each type of ice must move with both banks of the same cut.
+            for ((i, block) in ice.withIndex()) {
+                put(origin.offset(i - 2, 0, 20), block.defaultBlockState())
+                put(origin.offset(1 - i, -1, 20), block.defaultBlockState())
+            }
             // Roof and marker intentionally do not touch the wall.
             for (x in -3..3) put(origin.offset(x, 9, 12), Blocks.QUARTZ_BLOCK.defaultBlockState())
             put(origin.offset(0, 12, 12), Blocks.DIAMOND_BLOCK.defaultBlockState())
@@ -715,12 +721,50 @@ object RiftCheck {
         val waterSources = underwaterGround.filterValues { it.fluidState.`is`(FluidTags.WATER) && it.fluidState.isSource }.keys
         check(waterSources.size == 60) { "Both depths of the river fixture must contain source water" }
         val groundExpected = ground + underwaterGround
+        // Four kinds of ice, both exposed and buried, and ice shelves
+        // interleaved with water over a mixture of open and protected beds.
+        val shelf = base.offset(0, 0, 15)
+        val thin = base.offset(0, 0, 21)
+        val bridge = base.offset(0, 0, 22)
+        val aquifer = base.offset(0, -2, 23)
+        val frozenGround = buildMap {
+            putAll(ground)
+            for ((i, block) in ice.withIndex()) {
+                val surface = base.offset(0, 0, 5 + i)
+                put(surface, block.defaultBlockState())
+                put(surface.below(2), block.defaultBlockState())
+                put(base.offset(0, -i, 11), block.defaultBlockState())
+                val river = base.offset(0, 0, 17 + i)
+                put(river, block.defaultBlockState())
+                put(river.below(), Blocks.WATER.defaultBlockState())
+                put(river.below(2), Blocks.DIRT.defaultBlockState())
+            }
+            put(base.offset(0, 1, 19), snow(1))
+            put(thin, Blocks.BLUE_ICE.defaultBlockState())
+            put(thin.below(), Blocks.AIR.defaultBlockState())
+            put(bridge.below(), Blocks.AIR.defaultBlockState())
+            put(shelf, Blocks.ICE.defaultBlockState())
+            put(shelf.below(), Blocks.WATER.defaultBlockState())
+            put(shelf.below(2), Blocks.PACKED_ICE.defaultBlockState())
+            for (dy in 3..6) put(shelf.below(dy), Blocks.WATER.defaultBlockState())
+            put(aquifer.above(), Blocks.PACKED_ICE.defaultBlockState())
+            put(aquifer, Blocks.WATER.defaultBlockState())
+            put(submergedDenied.above(3), Blocks.ICE.defaultBlockState())
+            for (dy in 0..2) put(submergedDenied.above(dy), Blocks.WATER.defaultBlockState())
+            put(denied, Blocks.BLUE_ICE.defaultBlockState())
+            put(submergedOre, Blocks.DIAMOND_ORE.defaultBlockState())
+            for (stop in listOf(bedrock, denied, storage, submergedOre))
+                put(stop.above(), Blocks.PACKED_ICE.defaultBlockState())
+            put(base.offset(0, 0, 29), Blocks.ICE.defaultBlockState())
+            for (dy in 1..16) put(base.offset(0, -dy, 29), Blocks.WATER.defaultBlockState())
+        }
         val roof = buildSet { for (z in -1..30) for (x in -4..4) add(base.offset(x, 18, z)) }
         val groundPlane = SlipPlane(RiftPlane.between(player.eyePosition,
             Entity.calculateViewVector(24f, 0f), Entity.calculateViewVector(-8f, 0f))!!)
         val region = (wall.keys + destinations.keys + surfaceWall.keys + surfaceWall.keys.map { it.offset(step) } +
             surfaceWall.keys.map { it.subtract(step) } + groundExpected.keys + groundExpected.keys.map { it.offset(groundPlane.step) } +
-            groundExpected.keys.map { it.offset(groundPlane.opposite) } + roof).associateWith(level::getBlockState)
+            groundExpected.keys.map { it.offset(groundPlane.opposite) } + roof + frozenGround.keys)
+            .associateWith(level::getBlockState)
         check(region.values.all { it.isAir }) { "Fault fixture intersects existing terrain" }
 
         fun reset() {
@@ -884,6 +928,57 @@ object RiftCheck {
                 level.getBlockState(lava.below(2)).`is`(Blocks.STONE)) { "The fault disturbed the lava or its protective bed" }
             check((5..10).any { z -> level.getBlockState(base.offset(0, -9, z)).isAir }) { "The fault was too shallow" }
             check(level.getBlockState(base.offset(-5, 0, 20)).`is`(Blocks.STONE)) { "The fault widened beyond the cut" }
+            reset()
+
+            for ((pos, state) in frozenGround) level.setBlockAndUpdate(pos, state)
+            check(frozenGround.all { (pos, state) -> level.getBlockState(pos) === state })
+            vetoed = false
+            submergedVetoed = false
+            level.gameRules.set(rule, false, level.server)
+            strike(0f, 24f, 0f, -8f)
+            check(!vetoed && !submergedVetoed && frozenGround.all { (pos, state) -> level.getBlockState(pos) === state })
+            level.gameRules.set(rule, true, level.server)
+            val plan = checkNotNull(RiftTerrain.plan(player, groundPlane.cut, stack))
+            val preview = checkNotNull(RiftPreview.forViewer(plan, player))
+            check((1 until preview.air.size).all { preview.air[it - 1] < preview.air[it] })
+            check((0..7).all { preview.air.binarySearch(shelf.below(it).asLong()) >= 0 }) {
+                "The impact preview did not open both ice shelves and their riverbed"
+            }
+            strike(0f, 24f, 0f, -8f)
+            fun open(pos: BlockPos): Boolean {
+                val state = level.getBlockState(pos)
+                return state.isAir || state.fluidState.`is`(FluidTags.WATER)
+            }
+            for (z in 5..8) check((0..3).all { open(base.offset(0, -it, z)) }) {
+                "Surface or buried ice remained at z=$z"
+            }
+            for (z in 17..20) check((-1..3).all { open(base.offset(0, -it, z)) }) {
+                "Frozen river did not open through its bed at z=$z"
+            }
+            check((0..4).all { open(base.offset(0, -it, 11)) }) { "Mixed ice layers remained" }
+            check((0..7).all { level.getBlockState(shelf.below(it)).isAir }) { "A second ice shelf stopped the cut" }
+            check(open(thin) && level.getBlockState(thin.below(2)).`is`(Blocks.STONE)) { "Thin ice above a cavity" }
+            check(level.getBlockState(bridge).`is`(Blocks.STONE)) { "Thin stone floor mistaken for an ice sheet" }
+            check(open(aquifer.above()) && level.getBlockState(aquifer).`is`(Blocks.WATER) &&
+                level.getBlockState(aquifer.below()).`is`(Blocks.STONE)) { "Buried ice exposed an aquifer" }
+            check(submergedVetoed && open(submergedDenied.above(3)) &&
+                (-2..2).all { level.getBlockState(submergedDenied.above(it)) === frozenGround[submergedDenied.above(it)] }) {
+                "Rejecting the water under the ice did not preserve its bed"
+            }
+            check(open(base.offset(0, 0, 29))) { "Ice over deep water remained intact" }
+            check(vetoed)
+            for (stop in listOf(bedrock, denied, storage, submergedOre)) {
+                check(open(stop.above()) && level.getBlockState(stop) === frozenGround[stop] &&
+                    level.getBlockState(stop.below()).`is`(Blocks.STONE)) {
+                    "A frozen fault bypassed or failed to reach a protected layer at $stop"
+                }
+            }
+            reset()
+            for ((pos, state) in frozenGround) level.setBlockAndUpdate(pos, state)
+            strike(15f, 14f, -15f, 14f)
+            check(open(base.offset(0, 0, 6)) && open(base.offset(0, -2, 6))) {
+                "A downward horizontal stroke did not cut through the packed ice"
+            }
         } finally {
             NeoForge.EVENT_BUS.unregister(veto)
             player.stopUsingItem()

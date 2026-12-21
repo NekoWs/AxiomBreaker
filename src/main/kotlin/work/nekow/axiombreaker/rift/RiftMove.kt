@@ -81,7 +81,8 @@ internal object RiftMove {
             state.`is`(BlockTags.BASE_STONE_NETHER) || state.`is`(BlockTags.DIRT) ||
             state.`is`(BlockTags.SAND) || state.`is`(Blocks.GRAVEL) || state.`is`(Blocks.CLAY) ||
             state.`is`(Blocks.END_STONE) || state.`is`(BlockTags.TERRACOTTA) ||
-            state.`is`(BlockTags.SNOW) || state.`is`(BlockTags.NYLIUM) || state.`is`(BlockTags.SOUL_SPEED_BLOCKS) ||
+            state.`is`(BlockTags.SNOW) || state.`is`(BlockTags.ICE) ||
+            state.`is`(BlockTags.NYLIUM) || state.`is`(BlockTags.SOUL_SPEED_BLOCKS) ||
             state.`is`(Blocks.SANDSTONE) || state.`is`(Blocks.RED_SANDSTONE) || state.`is`(Blocks.CALCITE) ||
             state.`is`(Blocks.DRIPSTONE_BLOCK) || state.`is`(Blocks.DIRT_PATH) || state.`is`(Blocks.GRASS_BLOCK) ||
             (state.canBeReplaced() && state.getDestroySpeed(level, pos) == 0f))
