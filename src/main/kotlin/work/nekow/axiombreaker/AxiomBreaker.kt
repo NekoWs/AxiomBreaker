@@ -60,6 +60,7 @@ internal object Voices {
     val tension = cue("rift_tension")
     val snap = cue("rift_snap")
     val cleave = cue("rift_cleave")
+    val slide = cue("rift_slide")
     val aftershock = cue("rift_echo")
 }
 

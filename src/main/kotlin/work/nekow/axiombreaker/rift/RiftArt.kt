@@ -18,8 +18,8 @@ internal fun noise(i: Int): Double {
 internal fun ink(color: Int, strength: Double = 1.0) =
     (color and 0xffffff) or ((strength.coerceIn(.0, 1.0) * 255).roundToInt() shl 24)
 
-/** x and y are slopes along and across the slice. z is physical distance
- * along the bisector. The banks, sparks and optical wedges share that basis. */
+/** The optical seam wraps around the observer in the stroke plane. The
+ * travelling front and the stone fragments stay inside the actual hit fan. */
 internal class RiftArt(
     private val cut: RiftPlane, private val stage: ProceduralFrame, private val debris: RiftDebris?,
 ) {
@@ -34,31 +34,35 @@ internal class RiftArt(
         else -> full
     }
     private val force = cut.tension
-    private val flash = if (held) .0 else 1 - ease((t - .5) / 1.6)
-    private val tear = if (held) .0 else ease((t + .28) / 3.45)
-    private val seal = if (held) .0 else ease((t - 12.0) / 14.0)
-    private val life = if (held) 1.0 else 1 - ease((t - 19) / 11)
-    private val gap = if (held) .0025 + .005 * force else
-        (.007 + tear * (.047 + .032 * exp(-.3 * max(.0, t - 3.0)))) * (1 - seal)
-    private val steps = count(156, 84, 48)
-    private val span = RiftPlane.SPREAD
+    private val flash = if (held) .0 else 1 - ease((t - .3) / 2.9)
+    private val tear = if (held) .0 else ease((t + .4) / 3.8)
+    private val seal = if (held) .0 else ease((t - 3.8) / 9.0)
+    private val life = if (held) 1.0 else 1 - ease((t - 9) / 7)
+    private val gap = if (held) .0015 + .0034 * force else
+        (.004 + tear * (.023 + .017 * exp(-.42 * max(.0, t - 3.0)))) * (1 - seal)
+    private val steps = count(196, 100, 46)
+    private val span = PI
+    private val angle = atan(cut.slope)
 
+    // Almost planar in front, receding into the distance at grazing angles.
+    // A closed curve has no endpoint, even when turning through ninety degrees.
     private fun p(x: Double, y: Double, depth: Double = FRONT): Point {
+        val u = sin(x)
+        val v = cos(x)
+        val scale = depth / sqrt(.015625 + .984375 * v * max(.0, v))
         val a = cut.along
         val b = cut.normal
         val f = cut.forward
-        return Point((a.x * x + b.x * y + f.x) * depth, (a.y * x + b.y * y + f.y) * depth,
-            (a.z * x + b.z * y + f.z) * depth)
+        return Point((a.x * u + b.x * y + f.x * v) * scale, (a.y * u + b.y * y + f.y * v) * scale,
+            (a.z * u + b.z * y + f.z * v) * scale)
     }
 
     private fun rim(x: Double, side: Int): Double {
-        val edge = 1 - ease((abs(x) / span - .78) / .22)
-        val wobble = .062 * sin(14 * x + .19 * t) + .046 * sin(43 * x - .25 * t) + .024 * sin(136 * x + side)
-        return side * gap * edge * (.97 + wobble - .18 * x * x)
+        val wobble = .099 * sin(14 * x + .19 * t) + .065 * sin(43 * x - .25 * t) + .041 * sin(89 * x + side)
+        return side * gap * (1 + wobble)
     }
 
     fun draw() {
-        if (life <= .0) return
         if (gap > .0001) {
             stage.layer("rift", solid) { c ->
                 banks(c)
@@ -66,29 +70,35 @@ internal class RiftArt(
             }
             optics()
         }
-        stage.layer("filaments", alpha, ProceduralPriority.OUTLINE) { c ->
+        if (held || t < 31) stage.layer("filaments", alpha, ProceduralPriority.OUTLINE) { c ->
             wires(c)
             if (held) knots(c) else eject(c)
             if (concurrent <= 2 || !held) cracks(c)
         }
-        stage.layer("halation", glow, ProceduralPriority.DETAIL) { c ->
+        if (life > .0) stage.layer("halation", glow, ProceduralPriority.DETAIL) { c ->
             light(c)
             if (!held) wake(c)
+            debris?.sparks(c, t, count(100, 46, 16) / 100.0)
         }
-        if (debris != null) stage.layer("chips", solid, ProceduralPriority.DETAIL) { c ->
-            debris.render(c, t, count(100, 50, 22) / 100.0)
+        if (debris != null) {
+            stage.layer("chips", solid, ProceduralPriority.DETAIL) { c ->
+                debris.render(c, t, count(100, 50, 18) / 100.0)
+            }
+            stage.layer("dust", alpha, ProceduralPriority.DETAIL) { c ->
+                debris.dust(c, t, count(100, 43, 15) / 100.0)
+            }
         }
     }
 
     private fun optics() {
-        val strength = if (held) .05 + .075 * force else
-            (.46 + .54 * (1 - ease((t - 1.1) / 7.0))) * (1 - seal)
-        val width = if (held) .10 else .36 + .22 * flash
-        val reverse = if (abs(cut.normal.y) > .2) cut.normal.y < .0 else cut.normal.x < .0
+        val strength = if (held) .015 + .044 * force else
+            (.34 + .66 * ease(t / 3.4)) * (1 - ease((t - 3.4) / 8.2))
+        val width = if (held) .15 else 1.32
+        val reverse = cut.reverseBank != cut.reverseLift
         for (side in signs) {
             fun knot(x: Double, y: Double) = cut.eye.add(cut.offset(x * FRONT, side * y * FRONT, FRONT))
-            GlassOptics.shear(knot(-span, gap), knot(span, gap), knot(-span, gap + width),
-                knot(span, gap + width), strength, flash, reverse)
+            GlassOptics.shear(knot(-8.0, gap), knot(8.0, gap), knot(-8.0, gap + width),
+                knot(8.0, gap + width), strength, if (held) -1.0 else t, reverse)
         }
     }
 
@@ -106,7 +116,7 @@ internal class RiftArt(
                 val ny = rim(nx, side)
                 val lip = p(x, y)
                 val tip = p(nx, ny)
-                val w = side * (.0026 + .003 * flash + .0029 * noise(i)) * life
+                val w = side * (.0016 + .002 * flash + .0023 * noise(i)) * (1 - seal)
                 val dusk = ink(blend(0x612646, 0xff7521, .48 + .26 * sin(21 * x + .26 * t)))
                 val inner = p(x, y * .79, FRONT + .02)
                 val next = p(nx, ny * .79, FRONT + .02)
@@ -120,11 +130,12 @@ internal class RiftArt(
     // Two fronts trace the server's actual fan in world space. Keep the
     // space between them open, including for a spectator inside the cut.
     private fun wake(c: ProceduralCanvas) {
+        val span = RiftPlane.SPREAD
         val fade = 1 - ease((t - 7) / 9)
         if (fade <= .0) return
         fun at(x: Double, r: Double, h: Double = .0): Point {
             val z = r / sqrt(1 + x * x)
-            return p(x, h / z, z)
+            return cut.offset(x * z, h, z).effectVec()
         }
         for (wave in 0..1) {
             val u = (t - wave * 2.2) / 7.2
@@ -180,7 +191,7 @@ internal class RiftArt(
     private fun knots(c: ProceduralCanvas) {
         // The two white points are the first and current sight rays.
         for (side in signs) {
-            val x = cut.slope * side
+            val x = angle * side
             val w = if (side == 1) .025 else .018
             val at = p(x, .0, 2.5)
             for (s in signs) {
@@ -255,22 +266,22 @@ internal class RiftArt(
     }
 
     private fun eject(c: ProceduralCanvas) {
-        for (i in 1..count(950, 320, 150)) {
+        for (i in 1..count(950, 320, 126)) {
             val side = if (i % 2 == 0) 1 else -1
             val time = t - noise(i + 90) * 4.1
             if (time < .0) continue
             val age = time / (7.0 + 19 * noise(i + 181))
             if (age >= 1) continue
-            val x = (noise(i * 41) * 2 - 1) * span
+            val x = (noise(i * 41) * 2 - 1) * 1.65
             val z = 2.4 + 18 * noise(i * 23).pow(2)
             val travel = 1 - exp(-time * .19)
-            val speed = .064 + noise(i + 345) * .41
-            val rise = .02 + .33 * noise(i + 43).pow(2)
+            val speed = .091 + noise(i + 345) * .54
+            val rise = .02 + .50 * noise(i + 43).pow(2)
             val u = x + speed * travel
             val v = side * rise * travel + rim(x, side) * (1 - age) - .076 * age * age
             val tail = (.006 + .18 * noise(i * 67).pow(3)) * (1 - travel)
             val color = if (i % 7 == 0) ICE else if (i % 4 == 0) WHITE else GOLD
-            val size = z * (.0024 + .005 * noise(i + 71).pow(3)) * (1 - age)
+            val size = z * (.0027 + .0065 * noise(i + 71).pow(3)) * (1 - age)
             val a = p(u, v, z)
             if (i % 3 != 0 && tail > .0006) {
                 c.line(a, p(u - tail, v - tail * side * rise / speed, z + .03),
@@ -287,26 +298,26 @@ internal class RiftArt(
                 val nx = (2.0 * i / steps - 1) * span
                 val b = p(nx, rim(nx, side), 3.1)
                 // A fading skirt rather than a uniform additive strip.
-                val skirt = side * (if (held) .026 else .075 + .055 * flash)
-                val burning = ink(0xff7e18, (if (held) .16 else .29 + .19 * flash) * life)
+                val skirt = side * (if (held) .021 else .045 + .038 * flash)
+                val burning = ink(0xff7e18, (if (held) .12 else .21 + .11 * flash) * life)
                 val clear = ink(0xff6c19, .0)
                 c.quad(a, b, p(nx, rim(nx, side) + skirt, 3.1), p(x, rim(x, side) + skirt, 3.1),
                     burning, burning, clear, clear)
-                c.line(a, b, .022 + .042 * flash, ink(0xff7e0c, (.36 + .21 * flash) * life))
-                c.line(a, b, .009 + .009 * flash, ink(CREAM, life * .94))
+                c.line(a, b, .016 + .024 * flash, ink(0xff7e0c, (.30 + .17 * flash) * life))
+                c.line(a, b, .008 + .006 * flash, ink(CREAM, life * .83))
                 a = b
             }
         }
         if (held) {
-            for (side in signs) flare(c, p(cut.slope * side, .0, 2.5), cut.along, cut.normal, .054, .82)
+            for (side in signs) flare(c, p(angle * side, .0, 2.5), cut.along, cut.normal, .054, .82)
         } else if (t < 7.0) {
-            val x = -span + 2 * span * ease((t + 1.0) / 7.0)
+            val x = -1.32 + 2.64 * ease((t + .2) / 7.0)
             for (s in signs) flare(c, p(x, rim(x, s), 2.64), cut.along, cut.normal, .17, 1 - ease((t - 4) / 3))
         }
         val size = if (held) .44 + .15 * sin(.26 * t) else flash
         if (size > .001) {
-            c.line(p(-span, .0, 2.55), p(span, .0, 2.55), .006 + .021 * size, ink(CREAM, size))
-            c.line(p(-span, .0, 2.55), p(span, .0, 2.55), .052 * size, ink(GOLD, .23 * size))
+            c.line(cut.offset(-120.0, .0, 2.55).effectVec(), cut.offset(120.0, .0, 2.55).effectVec(),
+                .006 + .013 * size, ink(CREAM, size))
         }
         for (i in 1..count(63, 26, 14)) {
             val x = ((noise(i + 51) + t * (if (held) .0012 else .022)) % 1 - .5) * 2 * span
@@ -335,8 +346,8 @@ internal class RiftArt(
         fun contact(frame: ProceduralFrame, cut: RiftPlane) {
             val intensity = 1 - ease((frame.age - 1.5) / 3.5)
             frame.layer("contact", glow) { c ->
-                val a = cut.offset(-4.8, .0, 2.8).effectVec()
-                val b = cut.offset(4.8, .0, 2.8).effectVec()
+                val a = cut.offset(-120.0, .0, 2.8).effectVec()
+                val b = cut.offset(120.0, .0, 2.8).effectVec()
                 c.line(a, b, .06, ink(GOLD, .26 * intensity))
                 c.line(a, b, .014, ink(WHITE, intensity))
                 flare(c, cut.offset(cut.slope * 2.8, .0, 2.8).effectVec(), cut.along, cut.normal, .11, intensity)
@@ -389,7 +400,7 @@ internal class RiftArt(
             }
             for (s in signs) {
                 fun q(x: Double, y: Double) = eye.add(offset(x, y * s))
-                GlassOptics.shear(q(-.18, .0), q(.18, .0), q(-.18, .14), q(.18, .14), .065, .0, false)
+                GlassOptics.shear(q(-.18, .0), q(.18, .0), q(-.18, .14), q(.18, .14), .065, -1.0, false)
             }
         }
     }

@@ -13,6 +13,14 @@ internal class RiftPlane private constructor(
 ) {
     val normal = along.cross(forward)
     val tension = (slope / .19).coerceAtMost(1.0)
+    // Pick the upper bank (a consistent world side for vertical cuts).
+    // Both the lens and the terrain must agree which side leads.
+    val reverseBank = when {
+        abs(normal.y) > .12 -> normal.y < .0
+        abs(normal.x) > abs(normal.z) -> normal.x < .0
+        else -> normal.z < .0
+    }
+    val reverseLift = along.y < -.68
 
     fun offset(x: Double, y: Double, z: Double): Vec3 =
         along.scale(x).add(normal.scale(y)).add(forward.scale(z))

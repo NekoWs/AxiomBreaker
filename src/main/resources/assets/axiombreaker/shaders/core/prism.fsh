@@ -21,58 +21,55 @@ float grain(float x) {
     return fract(sin(x * 37.719 + 13.01) * 43758.5453);
 }
 
-// A held, two-value ink drawing of the live scene. Long contour strokes
-// come from depth so they survive night lighting and fine block textures.
-float impact(vec2 uv, vec2 size) {
+// A brief ink silhouette. Keep the sky and the uncut scenery dark, and
+// reserve white for the edge, the point of contact and depth discontinuities.
+vec3 impact(vec2 uv, vec2 size) {
     vec2 dir = axis * size;
     dir /= max(0.001, length(dir));
     vec2 n = vec2(-dir.y, dir.x);
     vec2 p = (uv - (0.5 + viewPoint.xy * 0.5)) * size / size.y;
     vec2 q = vec2(dot(p, dir), dot(p, n));
     float h = abs(q.y);
-    float r = length(q);
     float phase = pane.z;
     float z = texture(SceneDepth, uv).r;
     float front = 1.0 - smoothstep(viewPoint.z * 1.32, viewPoint.z * 1.46, z);
-    vec2 stepUV = 1.0 / size;
-    vec2 slit = dir * (sign(q.y) * 0.037 * front * (1.0 - smoothstep(0.0, 0.3, h)));
-    vec2 hit = uv + slit * size.y / size;
-    float luma = dot(texture(SceneColor, hit).rgb, vec3(0.2126, 0.7152, 0.0722));
-    vec2 dx = vec2(1.65, 0.0) * stepUV;
-    vec2 dy = vec2(0.0, 1.65) * stepUV;
-    float z0 = texture(SceneDepth, hit).r;
-    float zx = texture(SceneDepth, hit + dx).r - texture(SceneDepth, hit - dx).r;
-    float zy = texture(SceneDepth, hit + dy).r - texture(SceneDepth, hit - dy).r;
-    float contour = smoothstep(0.07, 0.23, length(vec2(zx, zy)) / max(z0, 0.0001));
-    float ink = smoothstep(0.50, 0.56, luma - r * 0.095);
-    ink = mix(ink, 1.0 - ink, contour);
+    float band = 1.0 - smoothstep(0.02, 0.43, h);
+    vec2 dx = vec2(1.35, 0.0) / size;
+    vec2 dy = vec2(0.0, 1.35) / size;
+    float zx = texture(SceneDepth, uv + dx).r - texture(SceneDepth, uv - dx).r;
+    float zy = texture(SceneDepth, uv + dy).r - texture(SceneDepth, uv - dy).r;
+    float contour = smoothstep(0.085, 0.32, length(vec2(zx, zy)) / max(z, 0.0001));
+    vec3 scene = texture(SceneColor, uv).rgb;
+    float luma = dot(scene, vec3(0.2126, 0.7152, 0.0722));
+    float light = smoothstep(0.21, 0.83, luma);
+    vec3 paper = mix(vec3(0.01, 0.009, 0.023), vec3(0.21, 0.23, 0.28), light);
+    paper += contour * (0.12 + 0.58 * band);
+    paper = mix(paper, scene, 0.14 + 0.24 * phase);
 
-    // Tapered speed lines converge on the end of the actual gesture. Keep
-    // their seed fixed through the beat so the silhouettes don't shimmer.
-    float theta = atan(q.y, q.x) * (196.0 / 6.2831853);
-    float lane = floor(theta);
-    float seed = grain(lane);
-    float reach = 0.15 + 0.52 * seed + phase * 0.13;
-    float width = (0.027 + 0.17 * grain(lane + 89.0)) * smoothstep(reach, reach + 0.38, r);
-    float aa = 16.0 / max(1.0, r * size.y);
-    float offset = abs(fract(theta) - 0.3 - 0.4 * grain(lane + 43.0));
-    float stroke = (1.0 - smoothstep(width - aa, width + aa, offset)) * min(1.0, width / aa);
-    ink = mix(ink, 1.0 - ink, stroke);
-
-    float edge = (0.004 + 0.008 * exp(-abs(q.x) * 6.0)) * (1.1 - phase * 0.55);
-    float spur = 0.008 * pow(max(0.0, 1.0 - h * 8.0), 3.0);
-    float flare = (1.0 - smoothstep(spur, spur + 0.0016, abs(q.x))) * (1.0 - smoothstep(0.02, 0.14, h));
-    float blade = 1.0 - smoothstep(edge, edge + 0.0016, h);
-    float shadow = 1.0 - smoothstep(edge * 2.4, edge * 4.5, h);
-    return mix(ink, max(flare, max(blade, ink * (1.0 - shadow))), front);
+    // Dry-brush strokes travel with the hand. Their bases stay attached to
+    // the line and their widths are antialiased in actual screen pixels.
+    float lane = q.y * 340.0;
+    float seed = grain(floor(lane));
+    float drift = fract(q.x * (0.48 + 1.5 * seed) - phase * 0.64 + seed * 23.0);
+    float feather = max(0.025, 170.0 / size.y);
+    float streak = smoothstep(0.75, 0.98, drift) * smoothstep(0.41, 0.87, seed)
+                 * (1.0 - smoothstep(0.06, 0.06 + feather, abs(fract(lane) - 0.5)));
+    float rim = 0.0014 + 0.002 * (1.0 - phase) + 0.002 * exp(-abs(q.x) * 13.0);
+    float blade = 1.0 - smoothstep(rim, rim + 1.25 / size.y, h);
+    float spur = 0.005 * pow(max(0.0, 1.0 - h * 7.0), 3.0);
+    float flare = (1.0 - smoothstep(spur, spur + 1.2 / size.y, abs(q.x))) * (1.0 - smoothstep(0.015, 0.14, h));
+    float ember = exp(-h * 54.0) * (0.26 + 0.36 * phase);
+    vec3 ink = paper * smoothstep(0.006, 0.052, h);
+    ink += vec3(1.0, 0.49, 0.14) * (ember + 0.72 * band * streak);
+    ink = mix(ink, vec3(1.0, 0.975, 0.90), max(blade, flare));
+    return mix(scene, ink, front);
 }
 
 void main() {
     vec2 size = vec2(textureSize(SceneColor, 0));
     vec2 uv = gl_FragCoord.xy / size;
     if (pane.x == 12.0) {
-        float ink = impact(uv, size);
-        fragColor = vec4(vec3(mix(0.009, 0.98, ink)), pane.y);
+        fragColor = vec4(impact(uv, size), pane.y);
         return;
     }
     if (pane.x > 8.5) {
@@ -84,21 +81,28 @@ void main() {
             // Two opposing shears. Fade the sample footprint before it can
             // smear the edge of the framebuffer or a nearer wall.
             vec2 border = min(uv, 1.0 - uv);
-            float edge = smoothstep(0.0, 0.075, min(border.x, border.y));
-            float extent = 1.0 - smoothstep(0.72, 1.0, abs(material.y));
-            float amount = pane.y * falloff * edge * extent;
+            float edge = smoothstep(0.0, 0.14, min(border.x, border.y));
+            // Let the lens die away before it can converge to a point at
+            // grazing angles. The closed particle seam continues past it.
+            float extent = 1.0 - smoothstep(0.22, 1.0, abs(material.y));
+            float amount = pane.y * (1.0 - smoothstep(0.22, 1.0, material.x)) * edge * extent;
             vec2 tangent = vec2(-n.y, n.x) * axis.x;
-            vec2 delta = (0.010 * n + 0.054 * tangent) * (amount * size.y) / size;
+            // The first pulse separates the banks as rigid silhouettes. A
+            // narrow compression front follows it out across both surfaces.
+            float flash = step(0.0, pane.z) * (1.0 - smoothstep(0.3, 3.2, pane.z));
+            float travel = material.x - 0.082 * pane.z;
+            float wave = step(0.0, pane.z) * exp(-195.0 * travel * travel);
+            vec2 delta = ((0.013 + 0.023 * wave) * n + 0.088 * tangent) * (amount * size.y) / size;
             vec3 sampleColor = through(uv, delta);
             float fringe = 1.0 - smoothstep(0.0, 0.28, material.x);
-            vec3 spectrum = vec3(through(uv, delta * 1.09).r, sampleColor.g, through(uv, delta * .91).b);
+            vec3 spectrum = vec3(through(uv, delta * 1.046).r, sampleColor.g, through(uv, delta * .954).b);
             vec3 color = mix(sampleColor, spectrum, fringe);
-            if (pane.z > .01) {
+            if (flash > .01) {
                 vec3 streak = (through(uv, delta * .58) + through(uv, delta * .79)) * .5;
-                float value = dot(mix(color, streak, .4), vec3(.2126, .7152, .0722));
-                color = mix(color, vec3(smoothstep(.18, .68, value)), pane.z * falloff);
+                color = mix(color, streak, 0.53 * flash * falloff);
             }
-            color += vec3(1.0, .58, .18) * pow(fringe, 5.0) * (.11 + .42 * pane.z);
+            color += vec3(1.0, .47, .15) * pow(fringe, 9.0) * (.038 + .072 * flash);
+            color *= 1.0 - wave * amount * 0.16;
             fragColor = vec4(color, edge * extent * min(1.0, 8.0 * amount));
             return;
         }

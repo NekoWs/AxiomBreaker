@@ -1,9 +1,11 @@
-"""Build Tianlu: Rift's five diegetic cues from local Stable Audio 3 stems."""
+"""Build Tianlu: Rift's six diegetic cues from local Stable Audio 3 stems."""
+
+import argparse
 
 import numpy as np
 from scipy.signal import resample_poly
 
-from mixing import RATE, band, encode, fade, frames, impact_bass, layer, source
+from mixing import RATE, SOUNDS, band, decode, encode, fade, frames, impact_bass, layer, source
 
 
 def bus(seconds):
@@ -66,17 +68,48 @@ def echo():
     return mix
 
 
+def slide():
+    mix = bus(2.05)
+    # The split surface starts grinding immediately, settles after .60 s,
+    # and leaves a decaying scree and low cavern rumble.
+    layer(mix, "basalt", 0, -17, trim=.65, speed=1.14, length=.71,
+          low=60, high=1900, fade_in=.065, fade_out=.18)
+    layer(mix, "gravel", .035, -27, trim=.40, speed=.84, length=.66,
+          low=135, high=2800, fade_in=.06, fade_out=.18)
+    layer(mix, "crack", .105, -25, speed=.73, length=.29,
+          low=145, high=4300, fade_out=.11)
+    layer(mix, "fracture", .32, -24, trim=.84, speed=.84, length=.38,
+          low=180, high=3600, fade_out=.10)
+    layer(mix, "quarry", .58, -18, speed=.76, low=72, high=2500,
+          fade_in=.006, fade_out=.27)
+    layer(mix, "pressure", .575, -23, trim=.53, speed=.96, length=1.46,
+          low=34, high=390, fade_in=.052, fade_out=.72)
+    layer(mix, "crash", .61, -23, speed=.81, length=1.41,
+          low=45, high=1400, fade_in=.036, fade_out=.53)
+    layer(mix, "gravel", .76, -32, trim=1.3, speed=.66, length=1.17,
+          low=160, high=2500, fade_in=.035, fade_out=.32)
+    return mix * .48
+
+
 def peak_db(samples):
     return 20 * np.log10(np.max(np.abs(resample_poly(samples, 4, 1))))
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--slide-only", action="store_true",
+                        help="Rebuild only the new slide cue and check it against existing cues")
+    args = parser.parse_args()
     rendered = {}
-    for render in (pin, tension, snap, cleave, echo):
+    for render in (pin, tension, snap, cleave, echo, slide):
         mix = render()
         if render != tension:
             fade(mix, .002, .015)
-        decoded = encode("rift_" + render.__name__, mix)
+        name = "rift_" + render.__name__
+        if args.slide_only and render != slide:
+            decoded = decode(SOUNDS / (name + ".ogg"))
+        else:
+            decoded = encode(name, mix)
         peak = peak_db(decoded)
         rms = 10 * np.log10(np.mean(decoded ** 2))
         print(f"{render.__name__:8} {len(decoded)/RATE:.3f} s {peak:.1f} dBTP {rms:.1f} dBFS")
@@ -97,7 +130,8 @@ def main():
         combo = bus(4.1)
         for number in range(6):
             for name, delay, gain in (("pin", -hold, .94), ("tension", -hold, .63),
-                                      ("snap", -.05, .70), ("cleave", 0., 1.), ("echo", .60, .78)):
+                                      ("snap", -.05, .70), ("cleave", 0., 1.),
+                                      ("slide", .15, .90), ("echo", .60, .78)):
                 start = frames((number + 1) * .30 + delay)
                 cue = rendered[name]
                 if name == "tension":

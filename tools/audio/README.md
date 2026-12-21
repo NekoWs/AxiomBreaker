@@ -10,7 +10,7 @@ python tools/audio/mix_tianlu.py
 python tools/audio/mix_rift.py
 ```
 
-脚本将 23 段直达声写入 `src/main/resources/assets/axiombreaker/sounds/`，36 段左右声部写入其下的 `vault/`，均为 48 kHz 单声道 Ogg Vorbis。模组运行时无需模型或混音工具。下表列出四门固定时序法术的试听文件。错界的五段声音随玩家动作触发。
+脚本将 24 段直达声写入 `src/main/resources/assets/axiombreaker/sounds/`，36 段左右声部写入其下的 `vault/`，均为 48 kHz 单声道 Ogg Vorbis。模组运行时无需模型或混音工具。下表列出四门固定时序法术的试听文件。错界的六段声音随玩家动作触发。
 
 | 法术 | 立体声试听 | 时长 | 主声触发刻 |
 | --- | --- | ---: | --- |
@@ -58,9 +58,10 @@ python tools/audio/mix_rift.py
 | rift_tension | 3.00 秒（循环） | 音高随拉伸程度变化，循环端点做 300 毫秒等功率交叉淡化 | 0.18–0.63 |
 | rift_snap | 0.28 秒 | 拉动准心时细丝绷断 | 0.70 |
 | rift_cleave | 1.00 秒 | 刀锋瞬态、190 毫秒下滑低频、玻璃碎晶掠风 | 1.0 |
+| rift_slide | 2.05 秒 | 岩面摩擦、石块开裂、0.58 秒起落定冲撞与碎石回声 | 0.30–0.90，随首批方块数增大 |
 | rift_echo | 1.45 秒 | 远雷、岩石崩裂和裂隙闭合时的回吸声 | 0.78 |
 
-终击低频仅叠加在切断声上。回响由调用方在切断后 0.6 秒于远处触发。脚本校验 Vorbis 解码后的真峰值、循环边界，并将连续六次间隔 0.3 秒的斩击及回响叠加，检查混音余量。
+切断声叠加下滑低频。移位声由已有的 `basalt`、`gravel`、`crack`、`fracture`、`quarry`、`pressure` 和 `crash` 分轨混合，仅在收到首批位移确认后延迟 0.15 秒触发，约 0.75 秒落定。回响由调用方在切断后 0.6 秒于远处触发。脚本校验 Vorbis 解码后的真峰值、循环边界，并将连续六次间隔 0.3 秒的斩击、移位及回响叠加，检查混音余量。仅重制移位声时运行 `python -B tools/audio/mix_rift.py --slide-only`。
 
 ## 空间与方位
 

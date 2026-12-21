@@ -40,6 +40,9 @@ internal data class RiftSignal(
             registry.playToClient(TYPE, codec) { packet, context ->
                 context.enqueueWork { RiftClient.receive(packet) }
             }
+            registry.playToClient(RiftSlide.TYPE, RiftSlide.codec) { packet, context ->
+                context.enqueueWork { RiftMotion.receive(packet) }
+            }
             registry.playToServer(RiftControl.TYPE, RiftControl.codec) { packet, context ->
                 context.enqueueWork { RiftStaff.control(context.player() as ServerPlayer, packet) }
             }

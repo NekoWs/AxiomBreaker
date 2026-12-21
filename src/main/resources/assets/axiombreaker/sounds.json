@@ -134,6 +134,10 @@
     "subtitle": "subtitles.axiombreaker.rift_cleave",
     "sounds": [{ "name": "axiombreaker:rift_cleave", "attenuation_distance": 96, "preload": true }]
   },
+  "rift_slide": {
+    "subtitle": "subtitles.axiombreaker.rift_slide",
+    "sounds": [{ "name": "axiombreaker:rift_slide", "attenuation_distance": 96, "preload": true }]
+  },
   "rift_echo": {
     "subtitle": "subtitles.axiombreaker.rift_echo",
     "sounds": [{ "name": "axiombreaker:rift_echo", "attenuation_distance": 128, "preload": true }]

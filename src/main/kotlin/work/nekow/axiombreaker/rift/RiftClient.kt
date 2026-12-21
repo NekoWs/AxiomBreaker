@@ -16,6 +16,7 @@ import net.neoforged.bus.api.SubscribeEvent
 import net.neoforged.fml.common.EventBusSubscriber
 import net.neoforged.neoforge.client.event.ClientTickEvent
 import net.neoforged.neoforge.client.event.InputEvent
+import net.neoforged.neoforge.client.event.ViewportEvent
 import net.neoforged.neoforge.client.network.ClientPacketDistributor
 import work.nekow.axiombreaker.Voices
 import work.nekow.axiombreaker.ease
@@ -23,6 +24,9 @@ import work.nekow.axiombreaker.effectVec
 import work.nekow.axiombreaker.glass.GlassOptics
 import work.nekow.particledrawing.api.procedural.*
 import work.nekow.particledrawing.math.ResourceId
+import kotlin.math.exp
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 @EventBusSubscriber(modid = "axiombreaker", value = [Dist.CLIENT])
 internal object RiftClient {
@@ -35,6 +39,47 @@ internal object RiftClient {
     private var waitForKeyUp = false
     private var lastImpact = -1000L
     private var serial = 0L
+    private var recoil: Recoil? = null
+
+    /** Render-only motion. A successive stroke takes over instead of summing
+     * impulses or rotating the server's aim. The second beat is the landing. */
+    private class Recoil(cut: RiftPlane) {
+        val time = Util.getMillis()
+        val side = cut.along.dot(cut.forward.cross(Vec3(0.0, 1.0, 0.0)).normalize())
+        val up = cut.along.y
+        val power = .78 + .22 * cut.tension
+        val age get() = (Util.getMillis() - time).coerceAtLeast(0L) * .001
+    }
+
+    @JvmStatic @SubscribeEvent
+    fun angles(event: ViewportEvent.ComputeCameraAngles) {
+        val kick = recoil ?: return
+        val mc = Minecraft.getInstance()
+        if (mc.player == null || mc.cameraEntity !== mc.player) return
+        val t = kick.age
+        val power = kick.power * mc.options.screenEffectScale().get() * mc.options.damageTiltStrength().get()
+        val snap = sin(22 * t) * exp(-6.3 * t)
+        val land = maxOf(.0, t - .73)
+        val tremor = sin(41 * t) * exp(-4.3 * t) + sin(32 * land) * exp(-7 * land)
+        event.yaw += (power * kick.side * (1.27 * snap + .18 * tremor)).toFloat()
+        event.pitch += (power * ((-.84 - kick.up) * snap - .52 * tremor)).toFloat()
+        event.roll += (power * kick.side * (1.4 * snap + .34 * tremor)).toFloat()
+    }
+
+    @JvmStatic @SubscribeEvent
+    fun field(event: ViewportEvent.ComputeFov) {
+        val mc = Minecraft.getInstance()
+        val player = mc.player ?: return
+        if (mc.cameraEntity !== player) return
+        val grip = grips[player.id]
+        val kick = recoil
+        val zoom = if (grip != null) -.037 * grip.tone.strain else if (kick != null) {
+            val t = kick.age
+            kick.power * (-.046 + .128 * ease(t / .15)) * (1 - ease((t - .15) / .56))
+        } else return
+        val gain = mc.options.fovEffectScale().get() * mc.options.screenEffectScale().get()
+        event.setFOV((event.getFOV() * (1 + zoom * gain)).toFloat())
+    }
 
     private class Drawing(val player: Player, val start: Vec3) {
         val stack = player.getItemInHand(player.usedItemHand)
@@ -121,6 +166,7 @@ internal object RiftClient {
 
     fun draw(player: Player, start: Vec3) {
         cancel(player.id)
+        if (player === Minecraft.getInstance().player) recoil = null
         val grip = Drawing(player, start)
         grips[player.id] = grip
         grip.playback = play(grip.origin, RiftStaff.HOLD, grip::render)
@@ -153,15 +199,22 @@ internal object RiftClient {
         contact = play(cut.eye, 5) { frame -> RiftArt.contact(frame, cut) }
     }
 
+    fun rumble(packet: RiftSlide) {
+        val volume = (.3 + .6 * sqrt((packet.parts.size / 450.0).coerceAtMost(1.0))).toFloat()
+        val point = packet.parts[packet.parts.size / 2].pos
+        sound(Voices.slide.get(), Vec3.atCenterOf(point), volume, delay = 3)
+    }
+
     private fun strike(cut: RiftPlane, local: Boolean) {
         val mc = Minecraft.getInstance()
         val level = mc.level ?: return
+        if (local && mc.cameraEntity === mc.player) recoil = Recoil(cut)
         val debris = RiftDebris(level, cut)
         // One ink beat per burst. Time it in real milliseconds from the first
         // rendered frame, so a stalled tick never holds a high-contrast image.
         var impact = local && !mc.options.hideLightningFlash().get() && mc.options.screenEffectScale().get() > 0
         var onset = -1L
-        play(cut.eye, 32) { frame ->
+        play(cut.eye, 40) { frame ->
             RiftArt(cut, frame, debris).draw()
             if (!impact) return@play
             val now = Util.getMillis()
@@ -174,10 +227,10 @@ internal object RiftClient {
                 onset = now
                 lastImpact = now
             }
-            val phase = (now - onset) / 86.0
+            val phase = (now - onset) / 146.0
             if (phase >= 1.0) impact = false
             else {
-                val amount = (1 - ease((phase - .47) / .53)) * mc.options.screenEffectScale().get()
+                val amount = (1 - ease((phase - .31) / .69)) * mc.options.screenEffectScale().get()
                 val anchor = cut.eye.add(cut.offset(cut.slope * RiftArt.FRONT, .0, RiftArt.FRONT))
                 GlassOptics.impact(anchor, cut.along, phase, amount)
             }
@@ -247,8 +300,9 @@ internal object RiftClient {
 
     @JvmStatic @SubscribeEvent
     fun tick(event: ClientTickEvent.Post) {
-        if (grips.isEmpty()) return
         val mc = Minecraft.getInstance()
+        if (mc.level == null || (recoil?.age ?: .0) > 1.46) recoil = null
+        if (grips.isEmpty()) return
         for ((id, grip) in grips.toMap()) {
             val player = grip.player
             val elapsed = player.level().gameTime - grip.since
