@@ -2,14 +2,15 @@
 
 ## 当前游戏音效
 
-四门法术使用本地 Stable Audio 3 Medium 生成的 [72 条分轨](stable-audio/)。安装 Python、NumPy、SciPy，并将带 libvorbis 的 FFmpeg 加入 PATH。在仓库根目录运行以下两条命令即可离线重混。
+五门法术使用本地 Stable Audio 3 Medium 生成的 [79 条分轨](stable-audio/)。安装 Python、NumPy、SciPy，并将带 libvorbis 的 FFmpeg 加入 PATH。在仓库根目录运行以下命令即可离线重混。
 
 ```sh
 python tools/audio/mix_starfire_abyss.py
 python tools/audio/mix_tianlu.py
+python tools/audio/mix_rift.py
 ```
 
-脚本将 18 段直达声写入 `src/main/resources/assets/axiombreaker/sounds/`，36 段左右声部写入其下的 `vault/`，均为 48 kHz 单声道 Ogg Vorbis。模组运行时无需模型或混音工具。
+脚本将 23 段直达声写入 `src/main/resources/assets/axiombreaker/sounds/`，36 段左右声部写入其下的 `vault/`，均为 48 kHz 单声道 Ogg Vorbis。模组运行时无需模型或混音工具。下表列出四门固定时序法术的试听文件。错界的五段声音随玩家动作触发。
 
 | 法术 | 立体声试听 | 时长 | 主声触发刻 |
 | --- | --- | ---: | --- |
@@ -27,7 +28,7 @@ python tools/audio/mix_tianlu.py
 - 焚星逆卷从砂石、点火和余烬起势。风柱逐渐加快左右交替，雷云中的三次对撞在 7.2、8.6、9.8 秒落下。星核吸入声在 13.45 秒收住，静默 0.25 秒。13.7 秒超新星爆发后，气流在 14.85 秒倒卷。16.4 秒第二道冲击波引出更长的低频，落下的星屑与开场余烬呼应。
 - 深渊凝视的十次睁眼声对应 `InvertedSea.Watcher` 的出场刻和左右位置。4.4 至 5 秒所有声部静默。低吼随巨眼睁开，触手先收紧，再分两次下拽。水下能听见加速的双心音，16.7 秒裁决时心跳中止。18.25 秒最后一滴水落下。
 
-## 两门天律
+## 归于无名与九重琉璃
 
 | 文件名 | 起点 | 直达声时长 | 归于无名 | 九重琉璃（文件名前加 `glass_`） |
 | --- | ---: | ---: | --- | --- |
@@ -46,6 +47,20 @@ python tools/audio/mix_tianlu.py
 直达声与两侧混响于第 144.5 刻淡至静默，给第 148 刻终击留出 175 毫秒空隙。终击由重击分轨与从 112 Hz 滑落至 36 Hz 的低频叠成，左右各留一处轻微的余响，第 187 刻落下最后一声清音。
 
 「归于无名」的三次命中各叠加一层下滑的低频与较轻的二次谐波。横斩由 96 Hz 落到 48 Hz，折翼由 85 Hz 落到 43 Hz，终击由 82 Hz 落到 35 Hz，尾音最长。脚本在 `render` 中调用 `impact_bass`，仅将这层声音混入阵心直达声，左右反射仍沿用原始分轨。
+
+## 天律 · 错界
+
+[mix_rift.py](mix_rift.py) 使用本机 Radeon RX 7800 XT 为错界生成的七条 Stable Audio 3 Medium 分轨。原始素材保存在 `stable-audio/rift_*.flac`，每条 FLAC 的 `prompt` 标签保存完整 ComfyUI 工作流、提示词及种子（2946831–2946837）。斩击还叠加了已有的 `cut`、`shockwave` 分轨，远处回响混入 `thunder`、`nova`、`quarry`。这些素材使用相同的本地模型生成。
+
+| 游戏事件 | 时长 | 内容 | 游戏音量 |
+| --- | ---: | --- | ---: |
+| rift_pin | 0.52 秒 | 落笔时的晶体拨弦 | 0.94 |
+| rift_tension | 3.00 秒（循环） | 音高随拉伸程度变化，循环端点做 300 毫秒等功率交叉淡化 | 0.18–0.63 |
+| rift_snap | 0.28 秒 | 拉动准心时细丝绷断 | 0.70 |
+| rift_cleave | 1.00 秒 | 刀锋瞬态、190 毫秒下滑低频、玻璃碎晶掠风 | 1.0 |
+| rift_echo | 1.45 秒 | 远雷、岩石崩裂和裂隙闭合时的回吸声 | 0.78 |
+
+终击低频仅叠加在切断声上。回响由调用方在切断后 0.6 秒于远处触发。脚本校验 Vorbis 解码后的真峰值、循环边界，并将连续六次间隔 0.3 秒的斩击及回响叠加，检查混音余量。
 
 ## 空间与方位
 

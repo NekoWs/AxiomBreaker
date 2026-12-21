@@ -20,4 +20,19 @@ void main() {
     pane = vec4(packedNode.r, Color.a, UV0.y, floor(packedNode.b / 4.0) / 63.0);
     material = vec2(packedNode.g, mod(packedNode.b, 4.0) - 1.0);
     gl_Position = ProjMat * vec4(viewPoint, 1.0);
+    if (packedNode.r == 12.0) {
+        // Project the line at the release point. Its tangent remains valid
+        // even when the other endpoint is behind the camera.
+        vec3 along = vec3(axis.x * cos(UV0.y), sin(UV0.y), axis.y * cos(UV0.y));
+        vec4 d = ProjMat * (ModelViewMat * vec4(along, 0.0));
+        vec4 p = gl_Position;
+        axis = d.xy * p.w - p.xy * d.w;
+        viewPoint = p.xyz / max(0.0001, p.w);
+        pane.y *= step(0.05, p.w);
+        pane.z = Color.g;
+        // A single full-screen triangle, drawn at the near plane with no
+        // depth writes. No extra scene copy, hand or UI inputs are required.
+        vec2 corner = vec2(packedNode.b == 1.0 ? 3.0 : -1.0, packedNode.b == 2.0 ? 3.0 : -1.0);
+        gl_Position = vec4(corner, 1.0, 1.0);
+    }
 }

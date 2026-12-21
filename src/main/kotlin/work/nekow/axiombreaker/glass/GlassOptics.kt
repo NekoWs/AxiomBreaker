@@ -23,6 +23,8 @@ import org.joml.Matrix4f
 import work.nekow.axiombreaker.Manifestation
 import java.util.Optional
 import java.util.OptionalDouble
+import kotlin.math.asin
+import kotlin.math.atan2
 import kotlin.math.roundToInt
 
 /** PD extracts the silver rims. Submit their exact interiors together, sampling
@@ -69,7 +71,8 @@ internal object GlassOptics {
 
     internal class Facet(val a: Vec3, val b: Vec3, val c: Vec3, val nodes: PrismMotion.Face,
                          val color: Int, val angle: Float, val crack: Float) {
-        val depth = a.lengthSqr() + b.lengthSqr() + c.lengthSqr()
+        // A full-screen impact is composited last, over all ordinary lenses.
+        val depth = if (color ushr 16 and 255 == 12) -1.0 else a.lengthSqr() + b.lengthSqr() + c.lengthSqr()
     }
 
     class Lens(private val batch: MutableList<Facet>, origin: Manifestation, camera: Vec3) {
@@ -119,6 +122,36 @@ internal object GlassOptics {
         if (RenderSystem.getCompiledPipelineNullable(pipeline) == null) return null
         val batch = state.getRenderData(key) ?: ArrayList<Facet>(288).also { state.setRenderData(key, it) }
         return Lens(batch, origin, state.cameraRenderState.pos)
+    }
+
+    // Leave the PD filaments and the open void untouched. Only bend the two
+    // banks outside them, using the same color/depth copy as Ninefold Glass.
+    fun shear(a: Vec3, b: Vec3, outerA: Vec3, outerB: Vec3, power: Double, flash: Double, reverse: Boolean) {
+        val state = extracting ?: return
+        if (power < .005 || RenderSystem.getCompiledPipelineNullable(pipeline) == null) return
+        if (!state.cameraRenderState.cullFrustum.isVisible(AABB(a, b).minmax(AABB(outerA, outerB)))) return
+        val batch = state.getRenderData(key) ?: ArrayList<Facet>(4).also { state.setRenderData(key, it) }
+        val camera = state.cameraRenderState.pos
+        val p = a.subtract(camera)
+        val q = b.subtract(camera)
+        val r = outerB.subtract(camera)
+        val s = outerA.subtract(camera)
+        val color = ((power.coerceAtMost(1.0) * 255).roundToInt() shl 24) or (11 shl 16)
+        val angle = if (reverse) Math.PI.toFloat() else 0f
+        batch.add(Facet(p, q, r, PrismMotion.Face(0, 2, 5), color, angle, flash.toFloat()))
+        batch.add(Facet(p, r, s, PrismMotion.Face(0, 5, 3), color, angle, flash.toFloat()))
+    }
+
+    // Material 12 carries a world-space point on the blade and its direction.
+    // The vertex shader projects both with the same matrices as the PD scene.
+    fun impact(anchor: Vec3, along: Vec3, phase: Double, power: Double) {
+        val state = extracting ?: return
+        if (power < .005 || RenderSystem.getCompiledPipelineNullable(pipeline) == null) return
+        val batch = state.getRenderData(key) ?: ArrayList<Facet>(5).also { state.setRenderData(key, it) }
+        val p = anchor.subtract(state.cameraRenderState.pos)
+        val color = ((power * 255).roundToInt() shl 24) or (12 shl 16) or ((phase * 255).roundToInt() shl 8)
+        batch.add(Facet(p, p, p, PrismMotion.Face(0, 1, 2), color,
+            atan2(along.z, along.x).toFloat(), asin(along.y.coerceIn(-1.0, 1.0)).toFloat()))
     }
 
     @JvmStatic @SubscribeEvent

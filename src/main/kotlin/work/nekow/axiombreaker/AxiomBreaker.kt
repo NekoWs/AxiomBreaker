@@ -1,7 +1,9 @@
 package work.nekow.axiombreaker
 
+import net.minecraft.ChatFormatting
 import net.minecraft.core.component.DataComponents
 import net.minecraft.core.registries.Registries
+import net.minecraft.network.chat.Component
 import net.minecraft.resources.Identifier
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.sounds.SoundEvent
@@ -12,7 +14,9 @@ import net.minecraft.world.entity.player.Player
 import net.minecraft.world.item.CreativeModeTabs
 import net.minecraft.world.item.Item
 import net.minecraft.world.item.Rarity
+import net.minecraft.world.item.component.ItemLore
 import net.minecraft.world.item.component.UseCooldown
+import net.minecraft.world.item.component.UseEffects
 import net.minecraft.world.level.Level
 import net.minecraft.world.phys.HitResult
 import net.neoforged.bus.api.IEventBus
@@ -26,6 +30,8 @@ import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent
 import net.neoforged.neoforge.event.server.ServerStoppedEvent
 import net.neoforged.neoforge.event.tick.PlayerTickEvent
 import net.neoforged.neoforge.registries.DeferredRegister
+import work.nekow.axiombreaker.rift.RiftStaff
+import work.nekow.axiombreaker.rift.RiftTerrain
 import java.util.Optional
 
 internal object Voices {
@@ -50,6 +56,11 @@ internal object Voices {
     val collapse = cue("starfire_collapse")
     val nova = cue("starfire_nova")
     val echo = cue("starfire_echo")
+    val pin = cue("rift_pin")
+    val tension = cue("rift_tension")
+    val snap = cue("rift_snap")
+    val cleave = cue("rift_cleave")
+    val aftershock = cue("rift_echo")
 }
 
 @Mod("axiombreaker")
@@ -68,9 +79,21 @@ class AxiomBreaker(bus: IEventBus) {
     private val starfire = staff("starfire_maelstrom", Rite.STARFIRE)
     // Only a pending slime split may outlive the cooldown and overlap a new cast.
     private val active = mutableMapOf<ServerPlayer, MutableList<Verdict>>()
+    private val rift = items.registerItem("rift", { properties ->
+        RiftStaff(properties.stacksTo(1).rarity(Rarity.EPIC)
+            .component(DataComponents.LORE, ItemLore(listOf(
+                Component.translatable("item.axiombreaker.rift.draw", Component.keybind("key.use")).withStyle(ChatFormatting.GOLD),
+                Component.translatable("item.axiombreaker.rift.cancel").withStyle(ChatFormatting.GRAY),
+            )))
+            .component(DataComponents.USE_EFFECTS, UseEffects(true, true, 1f))
+            .component(DataComponents.USE_COOLDOWN, UseCooldown(.3f, group))) { player ->
+            active[player]?.any { it.blocksCast } == true
+        }
+    })
 
     init {
         Stasis.register(bus)
+        RiftTerrain.register(bus)
         Voices.registry.register(bus)
         items.register(bus)
         bus.addListener(Manifestation::register)
@@ -89,6 +112,7 @@ class AxiomBreaker(bus: IEventBus) {
             addListener(PlayerEvent.PlayerChangedDimensionEvent::class.java) { cancel(it.entity) }
             addListener(PlayerEvent.Clone::class.java) { cancel(it.original) }
             addListener(ServerStoppedEvent::class.java) {
+                RiftStaff.clear()
                 active.values.forEach { it.forEach(Verdict::cancel) }
                 active.clear()
             }
@@ -103,6 +127,7 @@ class AxiomBreaker(bus: IEventBus) {
         event.accept(pixelGlass.get())
         event.accept(abyss.get())
         event.accept(starfire.get())
+        event.accept(rift.get())
     }
 
     private fun interact(event: PlayerInteractEvent.EntityInteract) {
@@ -110,18 +135,23 @@ class AxiomBreaker(bus: IEventBus) {
             event.isCanceled = true
             return
         }
-        if (event.itemStack.item is Witness && Targeting.owner(event.target) != null) {
+        if ((event.itemStack.item is Witness || event.itemStack.item is RiftStaff) && Targeting.owner(event.target) != null) {
             event.cancellationResult = event.itemStack.use(event.level, event.entity, event.hand)
             event.isCanceled = true
         }
     }
 
     private fun cancel(player: Player) {
-        if (player is ServerPlayer) active.remove(player)?.forEach(Verdict::cancel)
+        if (player is ServerPlayer) {
+            RiftStaff.cancel(player)
+            RiftTerrain.cancel(player)
+            active.remove(player)?.forEach(Verdict::cancel)
+        }
     }
 
     private fun tick(event: PlayerTickEvent.Post) {
         val player = event.entity as? ServerPlayer ?: return
+        RiftStaff.tick(player)
         val casts = active[player] ?: return
         casts.removeIf { cast ->
             val done = !player.isAlive || player.isSpectator || !cast.advance()

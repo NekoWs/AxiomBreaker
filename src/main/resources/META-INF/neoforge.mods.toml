@@ -7,7 +7,7 @@ config="axiombreaker.mixins.json"
 modId="axiombreaker"
 version="${version}"
 displayName="Axiom Breaker"
-description='''Unfurl the six wings of The Unwritten, close the crystalline cage of Ninefold Glass, invoke the Nameless Eye or ignite a supernova inside the Starfire Maelstrom.'''
+description='''Draw a Rift to cleave the landscape, unfurl the six wings of The Unwritten, close the crystalline cage of Ninefold Glass, invoke the Nameless Eye or ignite a supernova inside the Starfire Maelstrom.'''
 
 [[dependencies.axiombreaker]]
 modId="minecraft"

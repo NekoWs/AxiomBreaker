@@ -1,0 +1,1171 @@
+{
+  "gui_light": "front",
+  "textures": {
+    "particle": "#midnight",
+    "black": "minecraft:block/polished_blackstone",
+    "midnight": "minecraft:block/crying_obsidian",
+    "dark": "minecraft:block/black_concrete",
+    "gold": "minecraft:block/gold_block",
+    "silver": "minecraft:block/quartz_block_side",
+    "star": "minecraft:block/sea_lantern"
+  },
+  "display": {
+    "thirdperson_righthand": {
+      "rotation": [
+        0,
+        -64,
+        22
+      ],
+      "translation": [
+        0,
+        2,
+        0.7
+      ],
+      "scale": [
+        0.85,
+        0.85,
+        0.85
+      ]
+    },
+    "firstperson_righthand": {
+      "rotation": [
+        7,
+        -17,
+        4
+      ],
+      "translation": [
+        -0.3,
+        1.1,
+        0
+      ],
+      "scale": [
+        0.47,
+        0.47,
+        0.47
+      ]
+    },
+    "gui": {
+      "rotation": [
+        5,
+        -15,
+        -11
+      ],
+      "translation": [
+        -0.5,
+        0,
+        0
+      ],
+      "scale": [
+        0.96,
+        0.96,
+        0.96
+      ]
+    },
+    "ground": {
+      "translation": [
+        0,
+        3,
+        0
+      ],
+      "scale": [
+        0.54,
+        0.54,
+        0.54
+      ]
+    }
+  },
+  "elements": [
+    {
+      "name": "Midnight spindle",
+      "from": [
+        7.55,
+        0.55,
+        7.55
+      ],
+      "to": [
+        8.45,
+        9.35,
+        8.45
+      ],
+      "faces": {
+        "north": {
+          "texture": "#midnight"
+        },
+        "south": {
+          "texture": "#midnight"
+        },
+        "east": {
+          "texture": "#black"
+        },
+        "west": {
+          "texture": "#black"
+        },
+        "up": {
+          "texture": "#midnight"
+        },
+        "down": {
+          "texture": "#midnight"
+        }
+      }
+    },
+    {
+      "name": "Pommel",
+      "from": [
+        7.36,
+        0.3,
+        7.36
+      ],
+      "to": [
+        8.64,
+        0.95,
+        8.64
+      ],
+      "faces": {
+        "north": {
+          "texture": "#black"
+        },
+        "south": {
+          "texture": "#black"
+        },
+        "east": {
+          "texture": "#black"
+        },
+        "west": {
+          "texture": "#black"
+        },
+        "up": {
+          "texture": "#black"
+        },
+        "down": {
+          "texture": "#black"
+        }
+      },
+      "rotation": {
+        "origin": [
+          8,
+          0.625,
+          8
+        ],
+        "axis": "z",
+        "angle": 22.5
+      }
+    },
+    {
+      "name": "White pommel inset",
+      "from": [
+        7.77,
+        0.12,
+        7.77
+      ],
+      "to": [
+        8.23,
+        0.48,
+        8.23
+      ],
+      "faces": {
+        "north": {
+          "texture": "#silver"
+        },
+        "south": {
+          "texture": "#silver"
+        },
+        "east": {
+          "texture": "#silver"
+        },
+        "west": {
+          "texture": "#silver"
+        },
+        "up": {
+          "texture": "#silver"
+        },
+        "down": {
+          "texture": "#silver"
+        }
+      },
+      "rotation": {
+        "origin": [
+          8,
+          0.3,
+          8
+        ],
+        "axis": "z",
+        "angle": 45
+      }
+    },
+    {
+      "name": "Grip",
+      "from": [
+        7.39,
+        2.55,
+        7.39
+      ],
+      "to": [
+        8.61,
+        5.62,
+        8.61
+      ],
+      "faces": {
+        "north": {
+          "texture": "#dark"
+        },
+        "south": {
+          "texture": "#dark"
+        },
+        "east": {
+          "texture": "#black"
+        },
+        "west": {
+          "texture": "#black"
+        },
+        "up": {
+          "texture": "#dark"
+        },
+        "down": {
+          "texture": "#dark"
+        }
+      }
+    },
+    {
+      "name": "Gold binding",
+      "from": [
+        7.33,
+        0.98,
+        7.33
+      ],
+      "to": [
+        8.67,
+        1.17,
+        8.67
+      ],
+      "faces": {
+        "north": {
+          "texture": "#gold"
+        },
+        "south": {
+          "texture": "#gold"
+        },
+        "east": {
+          "texture": "#gold"
+        },
+        "west": {
+          "texture": "#gold"
+        },
+        "up": {
+          "texture": "#gold"
+        },
+        "down": {
+          "texture": "#gold"
+        }
+      }
+    },
+    {
+      "name": "Gold binding",
+      "from": [
+        7.33,
+        2.48,
+        7.33
+      ],
+      "to": [
+        8.67,
+        2.67,
+        8.67
+      ],
+      "faces": {
+        "north": {
+          "texture": "#gold"
+        },
+        "south": {
+          "texture": "#gold"
+        },
+        "east": {
+          "texture": "#gold"
+        },
+        "west": {
+          "texture": "#gold"
+        },
+        "up": {
+          "texture": "#gold"
+        },
+        "down": {
+          "texture": "#gold"
+        }
+      }
+    },
+    {
+      "name": "Gold binding",
+      "from": [
+        7.33,
+        5.55,
+        7.33
+      ],
+      "to": [
+        8.67,
+        5.74,
+        8.67
+      ],
+      "faces": {
+        "north": {
+          "texture": "#gold"
+        },
+        "south": {
+          "texture": "#gold"
+        },
+        "east": {
+          "texture": "#gold"
+        },
+        "west": {
+          "texture": "#gold"
+        },
+        "up": {
+          "texture": "#gold"
+        },
+        "down": {
+          "texture": "#gold"
+        }
+      }
+    },
+    {
+      "name": "Gold binding",
+      "from": [
+        7.33,
+        7.95,
+        7.33
+      ],
+      "to": [
+        8.67,
+        8.14,
+        8.67
+      ],
+      "faces": {
+        "north": {
+          "texture": "#gold"
+        },
+        "south": {
+          "texture": "#gold"
+        },
+        "east": {
+          "texture": "#gold"
+        },
+        "west": {
+          "texture": "#gold"
+        },
+        "up": {
+          "texture": "#gold"
+        },
+        "down": {
+          "texture": "#gold"
+        }
+      }
+    },
+    {
+      "name": "Gold binding",
+      "from": [
+        7.33,
+        8.95,
+        7.33
+      ],
+      "to": [
+        8.67,
+        9.139999999999999,
+        8.67
+      ],
+      "faces": {
+        "north": {
+          "texture": "#gold"
+        },
+        "south": {
+          "texture": "#gold"
+        },
+        "east": {
+          "texture": "#gold"
+        },
+        "west": {
+          "texture": "#gold"
+        },
+        "up": {
+          "texture": "#gold"
+        },
+        "down": {
+          "texture": "#gold"
+        }
+      }
+    },
+    {
+      "name": "Lower hairline",
+      "from": [
+        7.9,
+        1.3,
+        7.47
+      ],
+      "to": [
+        8.1,
+        2.43,
+        7.55
+      ],
+      "faces": {
+        "north": {
+          "texture": "#gold"
+        },
+        "south": {
+          "texture": "#gold"
+        },
+        "east": {
+          "texture": "#gold"
+        },
+        "west": {
+          "texture": "#gold"
+        },
+        "up": {
+          "texture": "#gold"
+        },
+        "down": {
+          "texture": "#gold"
+        }
+      }
+    },
+    {
+      "name": "Upper hairline",
+      "from": [
+        7.9,
+        5.76,
+        7.47
+      ],
+      "to": [
+        8.1,
+        7.87,
+        7.55
+      ],
+      "faces": {
+        "north": {
+          "texture": "#gold"
+        },
+        "south": {
+          "texture": "#gold"
+        },
+        "east": {
+          "texture": "#gold"
+        },
+        "west": {
+          "texture": "#gold"
+        },
+        "up": {
+          "texture": "#gold"
+        },
+        "down": {
+          "texture": "#gold"
+        }
+      }
+    },
+    {
+      "name": "Lower hairline",
+      "from": [
+        7.9,
+        1.3,
+        8.45
+      ],
+      "to": [
+        8.1,
+        2.43,
+        8.53
+      ],
+      "faces": {
+        "north": {
+          "texture": "#gold"
+        },
+        "south": {
+          "texture": "#gold"
+        },
+        "east": {
+          "texture": "#gold"
+        },
+        "west": {
+          "texture": "#gold"
+        },
+        "up": {
+          "texture": "#gold"
+        },
+        "down": {
+          "texture": "#gold"
+        }
+      }
+    },
+    {
+      "name": "Upper hairline",
+      "from": [
+        7.9,
+        5.76,
+        8.45
+      ],
+      "to": [
+        8.1,
+        7.87,
+        8.53
+      ],
+      "faces": {
+        "north": {
+          "texture": "#gold"
+        },
+        "south": {
+          "texture": "#gold"
+        },
+        "east": {
+          "texture": "#gold"
+        },
+        "west": {
+          "texture": "#gold"
+        },
+        "up": {
+          "texture": "#gold"
+        },
+        "down": {
+          "texture": "#gold"
+        }
+      }
+    },
+    {
+      "name": "Crown socket",
+      "from": [
+        7.13,
+        8.93,
+        7.4
+      ],
+      "to": [
+        8.87,
+        9.67,
+        8.6
+      ],
+      "faces": {
+        "north": {
+          "texture": "#midnight"
+        },
+        "south": {
+          "texture": "#midnight"
+        },
+        "east": {
+          "texture": "#gold"
+        },
+        "west": {
+          "texture": "#gold"
+        },
+        "up": {
+          "texture": "#midnight"
+        },
+        "down": {
+          "texture": "#midnight"
+        }
+      }
+    },
+    {
+      "name": "Lower wing",
+      "from": [
+        7.54,
+        9.52,
+        7.46
+      ],
+      "to": [
+        8.46,
+        13.03,
+        8.54
+      ],
+      "faces": {
+        "north": {
+          "texture": "#midnight"
+        },
+        "south": {
+          "texture": "#midnight"
+        },
+        "east": {
+          "texture": "#black"
+        },
+        "west": {
+          "texture": "#black"
+        },
+        "up": {
+          "texture": "#midnight"
+        },
+        "down": {
+          "texture": "#midnight"
+        }
+      },
+      "rotation": {
+        "origin": [
+          8,
+          9.52,
+          8
+        ],
+        "axis": "z",
+        "angle": 45
+      }
+    },
+    {
+      "name": "Lower cutting edge",
+      "from": [
+        7.87,
+        9.58,
+        7.3
+      ],
+      "to": [
+        8.13,
+        12.8,
+        7.46
+      ],
+      "faces": {
+        "north": {
+          "texture": "#gold"
+        },
+        "south": {
+          "texture": "#gold"
+        },
+        "east": {
+          "texture": "#gold"
+        },
+        "west": {
+          "texture": "#gold"
+        },
+        "up": {
+          "texture": "#gold"
+        },
+        "down": {
+          "texture": "#gold"
+        }
+      },
+      "rotation": {
+        "origin": [
+          8,
+          9.52,
+          8
+        ],
+        "axis": "z",
+        "angle": 45
+      }
+    },
+    {
+      "name": "Floating upper wing",
+      "from": [
+        4.54,
+        12.38,
+        7.54
+      ],
+      "to": [
+        5.38,
+        15.48,
+        8.46
+      ],
+      "faces": {
+        "north": {
+          "texture": "#black"
+        },
+        "south": {
+          "texture": "#black"
+        },
+        "east": {
+          "texture": "#midnight"
+        },
+        "west": {
+          "texture": "#midnight"
+        },
+        "up": {
+          "texture": "#black"
+        },
+        "down": {
+          "texture": "#black"
+        }
+      },
+      "rotation": {
+        "origin": [
+          4.96,
+          12.38,
+          8
+        ],
+        "axis": "z",
+        "angle": -45
+      }
+    },
+    {
+      "name": "Upper cutting edge",
+      "from": [
+        4.84,
+        12.52,
+        7.38
+      ],
+      "to": [
+        5.08,
+        15.45,
+        7.54
+      ],
+      "faces": {
+        "north": {
+          "texture": "#gold"
+        },
+        "south": {
+          "texture": "#gold"
+        },
+        "east": {
+          "texture": "#gold"
+        },
+        "west": {
+          "texture": "#gold"
+        },
+        "up": {
+          "texture": "#gold"
+        },
+        "down": {
+          "texture": "#gold"
+        }
+      },
+      "rotation": {
+        "origin": [
+          4.96,
+          12.38,
+          8
+        ],
+        "axis": "z",
+        "angle": -45
+      }
+    },
+    {
+      "name": "Outer joint shard",
+      "from": [
+        4.65,
+        12.04,
+        7.33
+      ],
+      "to": [
+        5.27,
+        12.48,
+        8.67
+      ],
+      "faces": {
+        "north": {
+          "texture": "#silver"
+        },
+        "south": {
+          "texture": "#silver"
+        },
+        "east": {
+          "texture": "#silver"
+        },
+        "west": {
+          "texture": "#silver"
+        },
+        "up": {
+          "texture": "#silver"
+        },
+        "down": {
+          "texture": "#silver"
+        }
+      },
+      "rotation": {
+        "origin": [
+          4.96,
+          12.26,
+          8
+        ],
+        "axis": "z",
+        "angle": 45
+      }
+    },
+    {
+      "name": "Lower wing",
+      "from": [
+        7.54,
+        9.52,
+        7.46
+      ],
+      "to": [
+        8.46,
+        13.03,
+        8.54
+      ],
+      "faces": {
+        "north": {
+          "texture": "#midnight"
+        },
+        "south": {
+          "texture": "#midnight"
+        },
+        "east": {
+          "texture": "#black"
+        },
+        "west": {
+          "texture": "#black"
+        },
+        "up": {
+          "texture": "#midnight"
+        },
+        "down": {
+          "texture": "#midnight"
+        }
+      },
+      "rotation": {
+        "origin": [
+          8,
+          9.52,
+          8
+        ],
+        "axis": "z",
+        "angle": -45
+      }
+    },
+    {
+      "name": "Lower cutting edge",
+      "from": [
+        7.87,
+        9.58,
+        7.3
+      ],
+      "to": [
+        8.13,
+        12.8,
+        7.46
+      ],
+      "faces": {
+        "north": {
+          "texture": "#gold"
+        },
+        "south": {
+          "texture": "#gold"
+        },
+        "east": {
+          "texture": "#gold"
+        },
+        "west": {
+          "texture": "#gold"
+        },
+        "up": {
+          "texture": "#gold"
+        },
+        "down": {
+          "texture": "#gold"
+        }
+      },
+      "rotation": {
+        "origin": [
+          8,
+          9.52,
+          8
+        ],
+        "axis": "z",
+        "angle": -45
+      }
+    },
+    {
+      "name": "Floating upper wing",
+      "from": [
+        10.62,
+        12.38,
+        7.54
+      ],
+      "to": [
+        11.459999999999999,
+        15.48,
+        8.46
+      ],
+      "faces": {
+        "north": {
+          "texture": "#black"
+        },
+        "south": {
+          "texture": "#black"
+        },
+        "east": {
+          "texture": "#midnight"
+        },
+        "west": {
+          "texture": "#midnight"
+        },
+        "up": {
+          "texture": "#black"
+        },
+        "down": {
+          "texture": "#black"
+        }
+      },
+      "rotation": {
+        "origin": [
+          11.04,
+          12.38,
+          8
+        ],
+        "axis": "z",
+        "angle": 45
+      }
+    },
+    {
+      "name": "Upper cutting edge",
+      "from": [
+        10.92,
+        12.52,
+        7.38
+      ],
+      "to": [
+        11.159999999999998,
+        15.45,
+        7.54
+      ],
+      "faces": {
+        "north": {
+          "texture": "#gold"
+        },
+        "south": {
+          "texture": "#gold"
+        },
+        "east": {
+          "texture": "#gold"
+        },
+        "west": {
+          "texture": "#gold"
+        },
+        "up": {
+          "texture": "#gold"
+        },
+        "down": {
+          "texture": "#gold"
+        }
+      },
+      "rotation": {
+        "origin": [
+          11.04,
+          12.38,
+          8
+        ],
+        "axis": "z",
+        "angle": 45
+      }
+    },
+    {
+      "name": "Outer joint shard",
+      "from": [
+        10.729999999999999,
+        12.04,
+        7.33
+      ],
+      "to": [
+        11.35,
+        12.48,
+        8.67
+      ],
+      "faces": {
+        "north": {
+          "texture": "#silver"
+        },
+        "south": {
+          "texture": "#silver"
+        },
+        "east": {
+          "texture": "#silver"
+        },
+        "west": {
+          "texture": "#silver"
+        },
+        "up": {
+          "texture": "#silver"
+        },
+        "down": {
+          "texture": "#silver"
+        }
+      },
+      "rotation": {
+        "origin": [
+          11.04,
+          12.26,
+          8
+        ],
+        "axis": "z",
+        "angle": 45
+      }
+    },
+    {
+      "name": "Gold core",
+      "from": [
+        7.38,
+        12.38,
+        7.38
+      ],
+      "to": [
+        8.62,
+        13.62,
+        8.62
+      ],
+      "faces": {
+        "north": {
+          "texture": "#gold"
+        },
+        "south": {
+          "texture": "#gold"
+        },
+        "east": {
+          "texture": "#gold"
+        },
+        "west": {
+          "texture": "#gold"
+        },
+        "up": {
+          "texture": "#gold"
+        },
+        "down": {
+          "texture": "#gold"
+        }
+      },
+      "rotation": {
+        "origin": [
+          8,
+          13,
+          8
+        ],
+        "axis": "z",
+        "angle": 45
+      }
+    },
+    {
+      "name": "White star",
+      "from": [
+        7.67,
+        12.09,
+        7.27
+      ],
+      "to": [
+        8.33,
+        13.91,
+        8.73
+      ],
+      "faces": {
+        "north": {
+          "texture": "#silver"
+        },
+        "south": {
+          "texture": "#silver"
+        },
+        "east": {
+          "texture": "#silver"
+        },
+        "west": {
+          "texture": "#silver"
+        },
+        "up": {
+          "texture": "#silver"
+        },
+        "down": {
+          "texture": "#silver"
+        }
+      }
+    },
+    {
+      "name": "Silver crossray",
+      "from": [
+        7.09,
+        12.75,
+        7.31
+      ],
+      "to": [
+        8.91,
+        13.25,
+        8.69
+      ],
+      "faces": {
+        "north": {
+          "texture": "#silver"
+        },
+        "south": {
+          "texture": "#silver"
+        },
+        "east": {
+          "texture": "#silver"
+        },
+        "west": {
+          "texture": "#silver"
+        },
+        "up": {
+          "texture": "#silver"
+        },
+        "down": {
+          "texture": "#silver"
+        }
+      }
+    },
+    {
+      "name": "Star heart",
+      "from": [
+        7.67,
+        12.67,
+        7.17
+      ],
+      "to": [
+        8.33,
+        13.33,
+        8.83
+      ],
+      "faces": {
+        "north": {
+          "texture": "#star"
+        },
+        "south": {
+          "texture": "#star"
+        },
+        "east": {
+          "texture": "#star"
+        },
+        "west": {
+          "texture": "#star"
+        },
+        "up": {
+          "texture": "#star"
+        },
+        "down": {
+          "texture": "#star"
+        }
+      },
+      "rotation": {
+        "origin": [
+          8,
+          13,
+          8
+        ],
+        "axis": "z",
+        "angle": 45
+      }
+    },
+    {
+      "name": "Floating crown tip",
+      "from": [
+        7.73,
+        15.25,
+        7.56
+      ],
+      "to": [
+        8.27,
+        15.79,
+        8.44
+      ],
+      "faces": {
+        "north": {
+          "texture": "#silver"
+        },
+        "south": {
+          "texture": "#silver"
+        },
+        "east": {
+          "texture": "#silver"
+        },
+        "west": {
+          "texture": "#silver"
+        },
+        "up": {
+          "texture": "#silver"
+        },
+        "down": {
+          "texture": "#silver"
+        }
+      },
+      "rotation": {
+        "origin": [
+          8,
+          15.52,
+          8
+        ],
+        "axis": "z",
+        "angle": 45
+      }
+    }
+  ]
+}
