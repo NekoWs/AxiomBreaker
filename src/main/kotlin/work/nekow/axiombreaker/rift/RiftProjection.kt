@@ -38,14 +38,43 @@ internal object RiftProjection {
     private const val OPEN: Byte = 1
     private val air = Blocks.AIR.defaultBlockState()
     private class Cell(val pos: BlockPos, val before: BlockState)
-    private class Patch(val chunk: LevelChunk, dense: Boolean = false) {
+    /** A dense mask is pure local data. It can be built a column at a time
+     * during aim, without holding chunks or hiding anything in the world. */
+    class LiftMask {
+        class Slice {
+            val volume = arrayOfNulls<BlockState>(4096)
+            val changes = ByteArray(4096)
+            var touched = 0
+        }
+        val sections = Long2ObjectOpenHashMap<Slice>()
+
+        fun add(pos: BlockPos, state: BlockState) {
+            if (state.isAir) return
+            val node = SectionPos.asLong(pos)
+            val section = sections.get(node) ?: Slice().also { sections.put(node, it) }
+            val index = SectionPos.sectionRelativePos(pos).toInt()
+            section.volume[index] = state
+            section.changes[index] = OPEN
+            // One bit per neighbouring section, including the centre.
+            if (section.touched == 0x7ffffff) return
+            val x = pos.x and 15
+            val y = pos.y and 15
+            val z = pos.z and 15
+            if (x in 1..14 && y in 1..14 && z in 1..14) {
+                section.touched = section.touched or (1 shl 13)
+            } else {
+                for (a in (if (x == 0) 0 else 1)..(if (x == 15) 2 else 1))
+                    for (b in (if (y == 0) 0 else 1)..(if (y == 15) 2 else 1))
+                        for (c in (if (z == 0) 0 else 1)..(if (z == 15) 2 else 1))
+                            section.touched = section.touched or (1 shl (a * 9 + b * 3 + c))
+            }
+        }
+    }
+
+    private class Patch(val chunk: LevelChunk, slice: LiftMask.Slice? = null) {
         val cells = ArrayList<Cell>()
-        // A lift usually fills most of a section. Store the snapshot by
-        // local index instead of allocating a second list of voxel objects.
-        val volume = if (dense) arrayOfNulls<BlockState>(4096) else null
-        val changes = ByteArray(4096)
-        // Each of the 27 neighbouring sections needs at most one notification.
-        var touchMask = 0
+        val volume = slice?.volume
+        val changes = slice?.changes ?: ByteArray(4096)
         fun add(cell: Cell) {
             cells.add(cell)
             changes[SectionPos.sectionRelativePos(cell.pos).toInt()] = OPEN
@@ -79,13 +108,19 @@ internal object RiftProjection {
                         val local = SectionPos.sectionRelativePos(cursor).toInt() and 0xff0
                         y--
                         while (y >= level.minY) {
-                            val slice = sections.get(SectionPos.asLong(x shr 4, y shr 4, z shr 4))
                             val floor = y and -16
-                            while (y >= floor && slice?.changes?.get(local or (y and 15)) == OPEN) y--
-                            if (y < floor) continue
-                            cursor.setY(y)
-                            if (!chunk.getBlockState(cursor).isAir) break
-                            y--
+                            // High islands expose long columns of empty sky.
+                            // Skip each empty section in one read and only
+                            // look up the mask once per non-empty section.
+                            val section = chunk.getSection(chunk.getSectionIndex(y))
+                            if (section.hasOnlyAir()) {
+                                y = floor - 1
+                                continue
+                            }
+                            val slice = sections.get(SectionPos.asLong(x shr 4, y shr 4, z shr 4))
+                            while (y >= floor && (slice?.changes?.get(local or (y and 15)) == OPEN ||
+                                section.getBlockState(x and 15, y and 15, z and 15).isAir)) y--
+                            if (y >= floor) break
                         }
                         exposed.put(BlockPos.asLong(x, 0, z), y)
                     }
@@ -171,66 +206,43 @@ internal object RiftProjection {
     }
 
     fun show(level: ClientLevel, plan: RiftPreview, lifetime: Long = RiftTerrain.LIFETIME + 40L) {
-        show(level, plan.id, lifetime, plan.air.size, { BlockPos.of(plan.air[it]) }, null)
-    }
-
-    // Use the exact same snapshot for the hole and the moving shell.
-    // Re-reading a mountain here also meant allocating a second position
-    // object for every block on the first frame of the gesture.
-    fun showLift(level: ClientLevel, id: Long, lifetime: Long, positions: List<BlockPos>, states: Array<BlockState>) {
-        show(level, id, lifetime, positions.size, positions::get, states)
-    }
-
-    private inline fun show(level: ClientLevel, id: Long, lifetime: Long, count: Int,
-                            at: (Int) -> BlockPos, states: Array<BlockState>?) {
-        if (world !== level) reset()
-        world = level
-        val cut = Cut(id, level, level.gameTime + lifetime)
+        val cut = Cut(plan.id, level, level.gameTime + lifetime)
         var previous = Long.MIN_VALUE
         var patch: Patch? = null
-        for (i in 0 until count) {
-            val pos = at(i)
+        for (packed in plan.air) {
+            val pos = BlockPos.of(packed)
             val node = SectionPos.asLong(pos)
             if (node != previous) {
                 previous = node
                 patch = cut.sections.get(node)
                 if (patch == null && level.isLoaded(pos)) {
-                    patch = Patch(level.getChunkAt(pos), id < 0)
+                    patch = Patch(level.getChunkAt(pos))
                     cut.sections.put(node, patch)
                 }
             }
             val section = patch ?: continue
-            val before = states?.get(i) ?: section.chunk.getBlockState(pos)
+            val before = section.chunk.getBlockState(pos)
             if (before.isAir) continue
-            if (id >= 0) {
-                section.add(Cell(pos, before))
-                SectionPos.aroundAndAtBlockPos(pos) { cut.touched.add(it) }
-            } else {
-                val index = SectionPos.sectionRelativePos(pos).toInt()
-                section.volume!![index] = before
-                section.changes[index] = OPEN
-                // Interior blocks only dirty their own section. Record border
-                // intersections using one bit per adjacent section.
-                val x = pos.x and 15
-                val y = pos.y and 15
-                val z = pos.z and 15
-                var mask = section.touchMask
-                if (mask != 0x7ffffff) {
-                    if (x in 1..14 && y in 1..14 && z in 1..14) {
-                        section.touchMask = mask or (1 shl 13)
-                    } else {
-                        for (a in (if (x == 0) 0 else 1)..(if (x == 15) 2 else 1))
-                            for (b in (if (y == 0) 0 else 1)..(if (y == 15) 2 else 1))
-                                for (c in (if (z == 0) 0 else 1)..(if (z == 15) 2 else 1))
-                                    mask = mask or (1 shl (a * 9 + b * 3 + c))
-                        section.touchMask = mask
-                    }
-                }
-            }
+            section.add(Cell(pos, before))
+            SectionPos.aroundAndAtBlockPos(pos) { cut.touched.add(it) }
         }
-        if (id < 0) for (entry in cut.sections.long2ObjectEntrySet()) {
+        cut.sections.values.removeIf { it.cells.isEmpty() }
+        publish(cut)
+    }
+
+    // The moving shell and the hole must come from the same checked image.
+    // Reacquire live chunks and skylines only when the player actually casts.
+    fun showLift(level: ClientLevel, id: Long, lifetime: Long, positions: List<BlockPos>,
+                 states: Array<BlockState>, prepared: LiftMask?) {
+        val cut = Cut(id, level, level.gameTime + lifetime)
+        val mask = prepared ?: LiftMask().apply {
+            for (i in positions.indices) add(positions[i], states[i])
+        }
+        for (entry in mask.sections.long2ObjectEntrySet()) {
             val node = entry.longKey
-            var bits = entry.value.touchMask
+            val chunk = level.chunkSource.getChunkNow(SectionPos.x(node), SectionPos.z(node)) ?: continue
+            cut.sections.put(node, Patch(chunk, entry.value))
+            var bits = entry.value.touched
             while (bits != 0) {
                 val i = Integer.numberOfTrailingZeros(bits)
                 bits = bits and (bits - 1)
@@ -238,7 +250,12 @@ internal object RiftProjection {
                     SectionPos.y(node) + i / 3 % 3 - 1, SectionPos.z(node) + i % 3 - 1))
             }
         }
-        cut.sections.values.removeIf { it.touchMask == 0 && it.cells.isEmpty() }
+        publish(cut)
+    }
+
+    private fun publish(cut: Cut) {
+        if (world !== cut.level) reset()
+        world = cut.level
         if (!cut.sections.isEmpty()) {
             cut.sunlight()
             dirty.addAll(cut.touched)

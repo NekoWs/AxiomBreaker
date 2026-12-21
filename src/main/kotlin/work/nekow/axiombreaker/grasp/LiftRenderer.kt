@@ -19,15 +19,18 @@ import net.minecraft.resources.Identifier
 import net.minecraft.util.context.ContextKey
 import net.minecraft.world.level.LightLayer
 import net.minecraft.world.level.block.Blocks
+import net.minecraft.world.level.block.LiquidBlock
 import net.minecraft.world.level.block.RenderShape
 import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.phys.AABB
+import net.minecraft.world.phys.Vec3
 import net.neoforged.api.distmarker.Dist
 import net.neoforged.bus.api.SubscribeEvent
 import net.neoforged.fml.common.EventBusSubscriber
 import net.neoforged.neoforge.client.event.ClientTickEvent
 import net.neoforged.neoforge.client.event.ExtractLevelRenderStateEvent
 import net.neoforged.neoforge.client.event.SubmitCustomGeometryEvent
+import work.nekow.axiombreaker.rift.RiftProjection
 import kotlin.math.roundToInt
 
 /** Cache the detached terrain's visible surfaces once. A change in lift
@@ -49,7 +52,7 @@ internal object LiftRenderer {
         private val strideY = sx * sz
         private val states = arrayOfNulls<BlockState>(strideY * sy)
         // Zero is an opening, one is opaque rock, two is water. Interior
-        // tests only need these bytes, even for a 65³ block selection.
+        // tests only need these bytes, even for a 32³ block selection.
         private val cover = ByteArray(states.size)
         private val ordinal = IntArray(states.size)
         private val order = IntArray(blocks.size)
@@ -214,18 +217,22 @@ internal object LiftRenderer {
     }
     private class Frame(val height: Double, val origin: BlockPos, val meshes: List<Mesh>)
 
-    private fun mesh(level: ClientLevel, terrain: Terrain, section: Section): List<Mesh> {
-        val mc = Minecraft.getInstance()
-        val manager = mc.modelManager
-        val renderer = ModelBlockRenderer(mc.options.ambientOcclusion().get(), true, mc.blockColors)
-        val fluids = FluidRenderer(manager.fluidStateModelSet)
-        val layers = ChunkSectionLayer.entries.associateWith { Vertices() }
-        val block = LiftBlock(terrain, terrain.consumed).apply {
+    /** Each detached surface can also be prepared a few cells at a time
+     * while the caster is looking at it. All sampling stays on the client. */
+    private class SurfaceBuilder(private val level: ClientLevel, private val terrain: Terrain, section: Section) {
+        private val mc = Minecraft.getInstance()
+        private val manager = mc.modelManager
+        private val renderer = ModelBlockRenderer(mc.options.ambientOcclusion().get(), true, mc.blockColors)
+        private val fluids = FluidRenderer(manager.fluidStateModelSet)
+        private val layers = ChunkSectionLayer.entries.associateWith { Vertices() }
+        private val block = LiftBlock(terrain, terrain.consumed).apply {
             cardinalLighting = level.cardinalLighting()
             lightEngine = level.lightEngine
         }
-        val iterator = section.surface.iterator()
-        while (iterator.hasNext()) {
+        private val iterator = section.surface.iterator()
+        val done get() = !iterator.hasNext()
+
+        fun next() {
             val index = iterator.nextInt()
             val pos = terrain.position(index)
             val state = terrain.state(index, terrain.consumed)
@@ -244,9 +251,15 @@ internal object LiftRenderer {
             if (!state.fluidState.isEmpty)
                 fluids.tesselate(block, pos, { layers.getValue(it) }, state, state.fluidState)
         }
-        return layers.mapNotNull { (layer, buffer) ->
+        fun finish() = layers.mapNotNull { (layer, buffer) ->
             buffer.packed().takeIf { it.isNotEmpty() }?.let { Mesh(layer, it) }
         }
+    }
+
+    private fun mesh(level: ClientLevel, terrain: Terrain, section: Section): List<Mesh> {
+        val builder = SurfaceBuilder(level, terrain, section)
+        while (!builder.done) builder.next()
+        return builder.finish()
     }
 
     // A detached fragment keeps the same baked texture, biome tint, random
@@ -293,9 +306,129 @@ internal object LiftRenderer {
 
     private val lifts = LinkedHashMap<Long, Lift>()
 
-    fun show(id: Long, level: ClientLevel, box: AABB, points: List<BlockPos>, blocks: Array<BlockState>, height: () -> Double) {
+    private class Preview(val level: ClientLevel, val anchor: BlockPos, val radius: Int) {
+        private val mc = Minecraft.getInstance()
+        private val models = mc.modelManager.blockStateModelSet
+        private val fluids = mc.modelManager.fluidStateModelSet
+        private val smooth = mc.options.ambientOcclusion().get()
+        private val leaves = mc.options.cutoutLeaves().get()
+        private val edge = Grasp.edge(radius)
+        private val born = level.gameTime
+        var aimed = born
+        private var column = 0
+        private var cap = 0
+        private var findingCap = true
+        private var failed = false
+        private val points = ArrayList<BlockPos>()
+        private val states = ArrayList<BlockState>()
+        val mask = RiftProjection.LiftMask()
+        private var terrain: Terrain? = null
+        private var remaining = ArrayDeque<Section>()
+        private var builder: SurfaceBuilder? = null
+
+        // Keep a completed preview as long as the player keeps aiming at
+        // the same cell. Recheck every state at pickup regardless of age.
+        fun current() = level.gameTime - aimed <= 10 && (terrain != null || level.gameTime - born <= 80) &&
+            mc.level === level && mc.modelManager.blockStateModelSet === models &&
+            mc.modelManager.fluidStateModelSet === fluids && smooth == mc.options.ambientOcclusion().get() &&
+            leaves == mc.options.cutoutLeaves().get()
+
+        private fun sampleColumn() {
+            val x = anchor.x + column / edge - radius
+            val z = anchor.z + column % edge - radius
+            val chunk = level.chunkSource.getChunkNow(x shr 4, z shr 4)
+            if (chunk == null) {
+                failed = true
+                return
+            }
+            if (findingCap) {
+                for (y in minOf(Grasp.ABOVE, edge - 1) downTo cap + 1) {
+                    val pos = BlockPos(x, anchor.y + y, z)
+                    if (level.isInsideBuildHeight(pos) && !chunk.getBlockState(pos).isAir) {
+                        cap = y
+                        break
+                    }
+                }
+            } else {
+                for (y in cap + 1 - edge..cap) {
+                    val pos = BlockPos(x, anchor.y + y, z)
+                    if (!level.isInsideBuildHeight(pos)) continue
+                    val state = chunk.getBlockState(pos)
+                    if (state.isAir || state.getDestroySpeed(level, pos) < 0f ||
+                        state.block is LiquidBlock && !Grasp.hasWater(state)) continue
+                    if (state.hasBlockEntity() || state.renderShape != RenderShape.MODEL && !Grasp.hasWater(state) ||
+                        !state.fluidState.isEmpty && !Grasp.hasWater(state)) {
+                        failed = true
+                        return
+                    }
+                    points.add(pos)
+                    states.add(state)
+                    mask.add(pos, state)
+                }
+            }
+            column++
+            if (column == edge * edge && findingCap) {
+                column = 0
+                findingCap = false
+            }
+        }
+
+        fun prepare(camera: Vec3, deadline: Long) {
+            if (failed || !current() || level.gameTime - born < 2) return
+            while (column < edge * edge && System.nanoTime() < deadline && !failed) sampleColumn()
+            if (failed || column < edge * edge || points.isEmpty() || System.nanoTime() >= deadline) return
+            val image = terrain ?: run {
+                val low = anchor.offset(-radius, cap + 1 - edge, -radius)
+                val high = low.offset(edge - 1, edge - 1, edge - 1)
+                val volume = Terrain(AABB.encapsulatingFullBlocks(low, high), points, states.toTypedArray())
+                terrain = volume
+                remaining = ArrayDeque(volume.sections.values.sortedBy { it.origin.distToCenterSqr(camera) })
+                volume
+            }
+            while (remaining.isNotEmpty() && System.nanoTime() < deadline) {
+                val section = remaining.first()
+                val work = builder ?: SurfaceBuilder(level, image, section).also { builder = it }
+                while (!work.done && System.nanoTime() < deadline) work.next()
+                if (!work.done) return
+                section.mesh = work.finish()
+                remaining.removeFirst()
+                builder = null
+            }
+        }
+
+        /** The actual server's exact ordered selection and fresh block
+         * snapshot always win. A prediction cannot supply missing cells. */
+        fun take(actual: List<BlockPos>, blocks: Array<BlockState>): Terrain? {
+            val image = terrain ?: return null
+            if (!current() || actual.size != points.size || blocks.size != states.size) return null
+            for (i in actual.indices) {
+                if (actual[i] != points[i] || blocks[i] !== states[i]) return null
+            }
+            return image
+        }
+    }
+
+    private var preview: Preview? = null
+
+    fun aim(level: ClientLevel, anchor: BlockPos?, radius: Int) {
+        if (anchor == null || radius < 8 || lifts.isNotEmpty()) {
+            preview = null
+            return
+        }
+        val old = preview
+        if (old != null && old.anchor == anchor && old.radius == radius && old.level === level && old.current())
+            old.aimed = level.gameTime
+        else preview = Preview(level, anchor.immutable(), radius)
+    }
+
+    fun show(id: Long, level: ClientLevel, box: AABB, points: List<BlockPos>, blocks: Array<BlockState>,
+             height: () -> Double): RiftProjection.LiftMask? {
         lifts.entries.removeIf { it.value.level !== level }
-        lifts[id] = Lift(level, Terrain(box, points, blocks), height)
+        val prediction = preview?.takeIf { it.level === level }
+        val cached = prediction?.take(points, blocks)
+        preview = null
+        lifts[id] = Lift(level, cached ?: Terrain(box, points, blocks), height)
+        return if (cached == null) null else prediction.mask
     }
 
     /** Newly consumed blocks expose only their surviving six neighbors. */
@@ -310,16 +443,20 @@ internal object LiftRenderer {
 
     fun clear() {
         lifts.clear()
+        preview = null
     }
 
     @JvmStatic @SubscribeEvent
     fun tick(event: ClientTickEvent.Post) {
         val level = Minecraft.getInstance().level
         lifts.entries.removeIf { it.value.level !== level }
+        if (preview?.current() == false) preview = null
     }
 
     @JvmStatic @SubscribeEvent
     fun extract(event: ExtractLevelRenderStateEvent) {
+        preview?.takeIf { it.level === event.level && lifts.isEmpty() }?.prepare(
+            event.renderState.cameraRenderState.pos, System.nanoTime() + 2_500_000L)
         val frames = ArrayList<Frame>()
         for (lift in lifts.values) {
             if (lift.level !== event.level) continue

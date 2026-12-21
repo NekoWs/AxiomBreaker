@@ -164,7 +164,7 @@ internal object GraspTerrain {
      * No move ever takes its input from a previously written destination. */
     fun lift(grip: GraspGrip): GraspMark? {
         val src = grip.mark
-        val dy = Grasp.height(grip.pitch, grip.player.xRot, grip.lever, src.lift, src.clearance).roundToInt()
+        val dy = grip.height().roundToInt()
         if (dy < 1) return null
         val anchor = src.anchor.above(dy)
         for ((pos, expected) in src.cells) {
@@ -227,6 +227,7 @@ internal object GraspTerrain {
         // Never use neighbour updates as a shortcut around break events.
         val excavated = object : LevelReader by level {
             override fun getBlockState(pos: BlockPos) = if (pos in cells) air else level.getBlockState(pos)
+            override fun getFluidState(pos: BlockPos) = getBlockState(pos).fluidState
             override fun isEmptyBlock(pos: BlockPos) = pos in cells || level.isEmptyBlock(pos)
         }
         val pending = ArrayDeque(cells.keys)
@@ -237,6 +238,9 @@ internal object GraspTerrain {
                 val near = pos.relative(face)
                 if (near in cells || !level.isInsideBuildHeight(near) || !level.isLoaded(near)) continue
                 val state = level.getBlockState(near)
+                // Ordinary full cubes have no neighbour-dependent survival
+                // predicate. Skip their repeated virtual-world shape probes.
+                if (near != mate && state.block.javaClass == Block::class.java) continue
                 if (state.isAir || near != mate && (!state.canSurvive(level, near) ||
                         state.canSurvive(excavated, near))) continue
                 if (near.distToCenterSqr(center) > (r + 2) * (r + 2) || !grip.sight.valid(near) ||

@@ -14,9 +14,10 @@ import kotlin.math.abs
  * Only one small batch owns block snapshots at a time. */
 internal object GraspExcavation {
     private const val MAX_PENDING = 4
-    private const val PER_TICK = 24576
-    private const val BUDGET_NANOS = 15_000_000L
-    private const val SLICE = 4
+    private const val PER_TICK = 49152
+    private const val BUDGET_NANOS = 32_000_000L
+    private const val SLICE = 8
+    private const val ATOMIC_RADIUS = 16.0
     private const val DEPTH_SCALE = .84
     private val pending = mutableMapOf<ServerLevel, ArrayDeque<Job>>()
 
@@ -43,7 +44,7 @@ internal object GraspExcavation {
 
     private class Job(val grip: GraspGrip, val center: Vec3, val radius: Double, var shot: GraspShot?,
                       private val hit: BlockPos?) {
-        val due = grip.level.gameTime + (shot?.let { Grasp.flight(it.core, it.end) + Grasp.IMPLODE } ?: 0)
+        val due = shot?.detonationTick(grip.level.gameTime) ?: grip.level.gameTime
         private val player = grip.player
         private val radiusSquared = radius * radius
 
@@ -63,7 +64,7 @@ internal object GraspExcavation {
 
         init {
             val candidates = ArrayList<Piece>()
-            if (radius > 16 && shot?.impact != false) for (chunk in grip.sight.loaded) {
+            if ((radius > ATOMIC_RADIUS || shot == null) && shot?.impact != false) for (chunk in grip.sight.loaded) {
                 val x = chunk.pos.x shl 4
                 val z = chunk.pos.z shl 4
                 val dx = distanceToSpan(center.x, x, 16)
@@ -79,7 +80,7 @@ internal object GraspExcavation {
                         // Open the near-surface region first, then widen and deepen.
                         val height = y + SLICE * .5 - center.y
                         val horizontal = dx * dx + dz * dz
-                        val priority = horizontal + height * height * (if (height < 0) 4.0 else .7)
+                        val priority = horizontal * .08 + height * height * (if (height < 0) 8.0 else .7)
                         candidates.add(Piece(x, y, z, index, priority))
                     }
                 }
@@ -96,7 +97,7 @@ internal object GraspExcavation {
             val projectile = shot
             if (projectile != null) {
                 GraspStrike.detonate(grip, projectile) { valid(level) }
-                if (projectile.impact && radius <= 16.0 && valid(level))
+                if (projectile.impact && radius <= ATOMIC_RADIUS && valid(level))
                     GraspTerrain.crater(grip, center, radius, ::original) { valid(level) }
                 shot = null
                 if (pieces.isEmpty() || !valid(level)) return
@@ -141,7 +142,7 @@ internal object GraspExcavation {
 
     fun submit(grip: GraspGrip, center: Vec3, radius: Double, shot: GraspShot? = null,
                hit: BlockPos? = if (shot?.impact == true) BlockPos.containing(center) else null) {
-        if (!radius.isFinite() || radius < 16.0) return
+        if (!radius.isFinite() || radius < 8.0) return
         val level = grip.level
         val queue = pending.getOrPut(level) { ArrayDeque() }
         queue.removeAll { !it.valid(level) }

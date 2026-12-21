@@ -1,14 +1,17 @@
 package work.nekow.axiombreaker.glass
 
 import com.mojang.blaze3d.pipeline.TextureTarget
+import com.mojang.blaze3d.platform.NativeImage
 import com.mojang.blaze3d.systems.RenderSystem
 import com.mojang.blaze3d.vertex.DefaultVertexFormat
 import com.mojang.renderpearl.api.pipeline.*
 import com.mojang.renderpearl.api.textures.FilterMode
+import net.minecraft.client.CloudStatus
 import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.BindGroupLayouts
 import net.minecraft.client.renderer.StagedVertexBuffer
 import net.minecraft.client.renderer.state.level.LevelRenderState
+import net.minecraft.client.renderer.texture.DynamicTexture
 import net.minecraft.resources.Identifier
 import net.minecraft.util.context.ContextKey
 import net.minecraft.world.phys.AABB
@@ -40,7 +43,8 @@ internal object GlassOptics {
         .withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
         .withBindGroupLayout(BindGroupLayout.builder()
             .withUniform("SceneColor", UniformType.COMBINED_IMAGE_SAMPLER)
-            .withUniform("SceneDepth", UniformType.COMBINED_IMAGE_SAMPLER).build())
+            .withUniform("SceneDepth", UniformType.COMBINED_IMAGE_SAMPLER)
+            .withUniform("VolumeNoise", UniformType.COMBINED_IMAGE_SAMPLER).build())
         .withVertexShader(id("core/prism"))
         .withFragmentShader(id("core/prism"))
         .withVertexBinding(0, DefaultVertexFormat.POSITION_TEX_COLOR)
@@ -56,6 +60,23 @@ internal object GlassOptics {
     private var extracting: LevelRenderState? = null
     private var staged: StagedVertexBuffer? = null
     private var copy: TextureTarget? = null
+    private var volumeNoise: DynamicTexture? = null
+    private var primed: CompiledRenderPipeline? = null
+    private var primedTransparency = false
+
+    /** RG and BA hold adjacent Z slices of two independent noise fields.
+     * Hardware interpolation handles XY, so each 3D octave costs one tap. */
+    private fun noiseTexture(): DynamicTexture {
+        volumeNoise?.let { return it }
+        val random = java.util.Random(0x6c756d656eL)
+        val cells = IntArray(256 * 256) { random.nextInt() and 0x00ff00ff }
+        val image = NativeImage(256, 256, false)
+        for (y in 0..255) for (x in 0..255) {
+            val next = ((y + 71) and 255) * 256 + ((x + 37) and 255)
+            image.setPixelABGR(x, y, cells[y * 256 + x] or (cells[next] shl 8))
+        }
+        return DynamicTexture({ "Grasp turbulent density" }, image).also { volumeNoise = it }
+    }
 
     // Bracket the normal-priority PD extract callback. No live scene references
     // cross into the render pass, even for a paused or late-starting playback.
@@ -71,11 +92,15 @@ internal object GlassOptics {
     }
 
     internal class Facet(val a: Vec3, val b: Vec3, val c: Vec3, val nodes: PrismMotion.Face,
-                         val color: Int, val angle: Float, val crack: Float) {
+                         val color: Int, val angle: Float, val crack: Float, behindFire: Boolean = false) {
         // A full-screen impact is composited last, over all ordinary lenses.
         val depth = when (color ushr 16 and 255) {
-            12, 17, 22 -> -1.0
-            19, 20, 23 -> Double.MAX_VALUE
+            12, 17, 22, 30 -> -1.0
+            33 -> -.5
+            19, 20, 23, 27, 29 -> Double.MAX_VALUE
+            18 -> if (behindFire) Double.MAX_VALUE * .875 else a.lengthSqr() + b.lengthSqr() + c.lengthSqr()
+            31 -> Double.MAX_VALUE * .75
+            16 -> Double.MAX_VALUE * .5
             else -> a.lengthSqr() + b.lengthSqr() + c.lengthSqr()
         }
     }
@@ -142,18 +167,29 @@ internal object GlassOptics {
     }
 
     /** All Grasp surfaces share the single depth/color copy with Glass and
-     * Rift. Scene lighting is drawn first, then geometry, then impact ink. */
-    fun grasp(mode: Int, center: Vec3, right: Vec3, up: Vec3, time: Double, detail: Double, power: Double) {
+     * Rift. Relight the ground before adding dust, plasma and lens exposure. */
+    fun grasp(mode: Int, center: Vec3, right: Vec3, up: Vec3, time: Double, detail: Double, power: Double,
+              behindFire: Boolean = false) {
         val state = extracting ?: return
         if (power < .004 || RenderSystem.getCompiledPipelineNullable(pipeline) == null) return
         val batch = state.getRenderData(key) ?: ArrayList<Facet>(24).also { state.setRenderData(key, it) }
         val p = center.subtract(state.cameraRenderState.pos)
         val color = ((power.coerceAtMost(1.0) * 255).roundToInt() shl 24) or (mode shl 16)
         fun face(a: Vec3, b: Vec3, c: Vec3, uv: PrismMotion.Face) {
-            batch.add(Facet(a, b, c, uv, color, time.toFloat(), detail.toFloat()))
+            batch.add(Facet(a, b, c, uv, color, time.toFloat(), detail.toFloat(), behindFire))
         }
-        if (mode == 17 || mode == 19 || mode == 20 || mode in 22..23) {
-            face(p, p, p, PrismMotion.Face(0, 1, 2))
+        if (mode == 16 || mode == 17 || mode == 19 || mode == 20 || mode in 22..23 ||
+            mode == 25 || mode == 27 || mode in 29..32) {
+            // A vanilla cloud deck can be in the depth texture. Preserve
+            // its altitude in unused bits of the full-screen triangle.
+            val renderer = Minecraft.getInstance().gameRenderer
+            val deck = state.cloudHeight - state.cameraRenderState.pos.y
+            val h = if (!renderer.useImprovedTransparency() &&
+                renderer.gameRenderState().optionsRenderState.cloudStatus != CloudStatus.OFF &&
+                state.customCloudsRenderer == null && state.cloudColor ushr 24 != 0 &&
+                deck in -511.0..511.0) ((deck + 512.0) * 16).roundToInt() else 0
+            batch.add(Facet(p, p, p, PrismMotion.Face(0, 1, 2),
+                color or (h shl 2), time.toFloat(), detail.toFloat()))
             return
         }
         val a = p.subtract(right).subtract(up)
@@ -167,13 +203,16 @@ internal object GlassOptics {
     @JvmStatic @SubscribeEvent
     fun draw(event: RenderLevelStageEvent.AfterLevel) {
         val batch = event.levelRenderState.getRenderData(key)
-        if (batch.isNullOrEmpty() && !GraspAfterheat.active(event.levelRenderState)) {
+        val shader = RenderSystem.getCompiledPipelineNullable(pipeline)
+        val renderer = Minecraft.getInstance().gameRenderer
+        val transparency = renderer.useImprovedTransparency()
+        val idle = batch.isNullOrEmpty() && !GraspAfterheat.active(event.levelRenderState)
+        if (shader == null || (idle && shader === primed && transparency == primedTransparency)) {
             copy?.destroyBuffers()
             copy = null
             return
         }
-        val shader = RenderSystem.getCompiledPipelineNullable(pipeline) ?: return
-        val target = Minecraft.getInstance().gameRenderer.mainRenderTarget()
+        val target = renderer.mainRenderTarget()
         val color = target.colorTextureView ?: return
         val depth = target.depthTextureView ?: return
         val source = copy?.takeIf { it.width == target.width && it.height == target.height &&
@@ -187,7 +226,14 @@ internal object GlassOptics {
         buffer.endDraw()
         val draw = buffer.appendDraw(DefaultVertexFormat.POSITION_TEX_COLOR, PrimitiveTopology.TRIANGLES)
         val writer = buffer.getVertexBuilder(draw)
-        GraspAfterheat.write(event.levelRenderState, writer)
+        if (idle) {
+            // Some GL drivers defer native code generation to the first draw.
+            // Prime both world rendering modes when first used or reloaded.
+            // This zero-area triangle does not cover any pixels.
+            repeat(3) {
+                writer.addVertex(0f, 0f, -1f).setUv(0f, 0f).setColor(13 shl 16)
+            }
+        } else GraspAfterheat.write(event.levelRenderState, writer)
         batch?.sortByDescending { it.depth }
         for (face in batch.orEmpty()) {
             fun vertex(p: Vec3, node: Int) {
@@ -207,16 +253,20 @@ internal object GlassOptics {
         encoder.copyTextureToTexture(color.texture(), requireNotNull(source.colorTexture), 0, 0, 0, 0, 0, target.width, target.height)
         encoder.copyTextureToTexture(depth.texture(), requireNotNull(source.depthTexture), 0, 0, 0, 0, 0, target.width, target.height)
         val samplers = RenderSystem.getSamplerCache()
+        val noise = noiseTexture()
         encoder.createRenderPass({ "Ninefold refraction" }, color, Optional.empty(), depth, OptionalDouble.empty()).use { pass ->
             RenderSystem.bindDefaultUniforms(pass)
             pass.setUniform("DynamicTransforms", view)
             pass.setUniform("SceneColor", requireNotNull(source.colorTextureView), samplers.getClampToEdge(FilterMode.LINEAR))
             pass.setUniform("SceneDepth", requireNotNull(source.depthTextureView), samplers.getClampToEdge(FilterMode.NEAREST))
+            pass.setUniform("VolumeNoise", noise.textureView, samplers.getRepeat(FilterMode.LINEAR))
             pass.setPipeline(shader)
             pass.setVertexBuffer(0, info.vertexBuffer().slice())
             pass.setIndexBuffer(info.indexBuffer(), info.indexType())
             pass.drawIndexed(info.indexCount(), 1, info.firstIndex(), info.baseVertex(), 0)
         }
+        primed = shader
+        primedTransparency = transparency
     }
 
     @JvmStatic @SubscribeEvent
@@ -230,6 +280,9 @@ internal object GlassOptics {
 
     @JvmStatic @SubscribeEvent
     fun close(event: GameShuttingDownEvent) {
+        primed = null
+        volumeNoise?.close()
+        volumeNoise = null
         staged?.close()
         staged = null
         copy?.destroyBuffers()

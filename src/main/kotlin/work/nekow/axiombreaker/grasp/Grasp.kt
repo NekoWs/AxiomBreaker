@@ -45,18 +45,23 @@ internal object Grasp {
 
     fun lever(player: Player, hit: Vec3): Double = hypot(hit.x - player.x, hit.z - player.z).coerceAtLeast(5.0)
 
-    fun height(start: Float, pitch: Float, lever: Double, limit: Int, clearance: Int = EDGE): Double {
-        if (!start.isFinite() || !pitch.isFinite() || !lever.isFinite()) return 0.0
-        // About 14° clears a full cut, 28° reaches the ceiling. A smaller
-        // slice breaks free sooner. Shorten the throw near the camera pole.
-        val degrees = (start - pitch).toDouble().coerceAtLeast(.0)
-        val available = (start + 90.0).coerceIn(.01, 28.0)
-        val pull = degrees * 28.0 / available
-        val release = 14.0 * clearance / EDGE
-        val height = if (pull < release) pull * (EDGE / 14.0)
-            else clearance + (pull - release) * (RISE - clearance) / (28.0 - release)
-        return height.coerceIn(.0, limit.toDouble())
+    fun view(eye: Vec3, mark: GraspMark, fov: Int = 70): GraspView {
+        var low = mark.anchor
+        var high = mark.anchor
+        for (p in mark.cells.keys) {
+            if (p.x < low.x || p.z < low.z) low = BlockPos(minOf(low.x, p.x), low.y, minOf(low.z, p.z))
+            if (p.x > high.x || p.z > high.z || p.y > high.y)
+                high = BlockPos(maxOf(high.x, p.x), maxOf(high.y, p.y), maxOf(high.z, p.z))
+        }
+        val x = eye.x - eye.x.coerceIn(low.x.toDouble(), high.x + 1.0)
+        val z = eye.z - eye.z.coerceIn(low.z.toDouble(), high.z + 1.0)
+        val farX = maxOf(abs(eye.x - low.x), abs(eye.x - high.x - 1.0))
+        val farZ = maxOf(abs(eye.z - low.z), abs(eye.z - high.z - 1.0))
+        return GraspView(hypot(x, z), high.y + 1.0 - eye.y, fov.coerceIn(30, 110), hypot(farX, farZ))
     }
+
+    fun height(start: Float, pitch: Float, lever: Double, limit: Int, clearance: Int, view: GraspView) =
+        GraspPull.height(start, pitch, lever, limit, clearance, view)
 
     fun center(anchor: BlockPos): Vec3 = Vec3.atCenterOf(anchor)
 
@@ -105,7 +110,7 @@ internal object Grasp {
 
     private fun scale(amount: Int) = ((cbrt(amount.toDouble()) - 1) / (EDGE - 1)).coerceIn(.0, 1.0)
     fun power(amount: Int) = if (amount <= 0) .0 else .24 + .76 * scale(amount).pow(.68)
-    fun blastRadius(amount: Int) = if (amount <= 0) .0 else 16.0 + 112.0 * scale(amount)
+    fun blastRadius(amount: Int) = if (amount <= 0) .0 else 8.0 + 24.0 * scale(amount)
 
     // Leave the final sixteen ticks for the last orbital fragments to sink
     // into the core. Visible disintegration alone never unlocks a throw.
@@ -116,8 +121,11 @@ internal object Grasp {
     }
 
     fun quota(share: Int, order: List<BlockPos>, cells: Map<BlockPos, BlockState>): Int {
-        val n = (order.size * share / 100).coerceIn(1, order.size)
-        if (n == order.size) return n
+        return completePair((order.size * share / 100).coerceIn(1, order.size), order, cells)
+    }
+
+    fun completePair(n: Int, order: List<BlockPos>, cells: Map<BlockPos, BlockState>): Int {
+        if (n == 0 || n == order.size) return n
         val tail = order[n - 1]
         return if (mate(tail, cells.getValue(tail)) == order[n]) n + 1 else n
     }
@@ -131,8 +139,9 @@ internal object Grasp {
     fun portion(ticks: Int, total: Int, order: List<BlockPos>, cells: Map<BlockPos, BlockState>) =
         portion(ticks, total, order) { cells[order[it]] }
 
-    inline fun portion(ticks: Int, total: Int, order: List<BlockPos>, stateAt: (Int) -> BlockState?): Int {
-        val n = converted(ticks, total, order.size)
+    inline fun portion(ticks: Int, total: Int, order: List<BlockPos>, spent: Int = 0,
+                       stateAt: (Int) -> BlockState?): Int {
+        val n = (converted(ticks, total, spent + order.size) - spent).coerceAtLeast(0)
         if (n == 0 || n == order.size) return n
         val tail = order[n - 1]
         val state = stateAt(n - 1) ?: return n

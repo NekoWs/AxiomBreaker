@@ -43,6 +43,10 @@ internal object GraspInput {
             player.mainHandItem.item !is GraspStaff && player.offhandItem.item !is GraspStaff) return
         event.isCanceled = true
         val step = if (event.scrollDeltaY > 0) 1 else -1
+        if (GraspClient.paused(player.uuid)) {
+            player.sendOverlayMessage(Component.translatable("item.axiombreaker.grasp.resume"))
+            return
+        }
         if (GraspClient.bound(player.uuid)) {
             val choices = Grasp.shares
             share = choices[(choices.indexOf(share) + step).coerceIn(choices.indices)]
@@ -104,7 +108,7 @@ internal object GraspInput {
                 player.yRot = start.yaw
                 player.xRot = start.pitch
             }
-            ClientPacketDistributor.sendToServer(GraspScale(radius, share))
+            ClientPacketDistributor.sendToServer(GraspScale(radius, share, mc.options.fov().get()))
             mc.gameMode?.useItem(player, event.hand)
         } finally {
             player.yRot = yaw
@@ -143,14 +147,8 @@ internal object GraspInput {
             if (pending > 0) ClientPacketDistributor.sendToServer(GraspControl(pending, true))
             denied(pending)
         } else if (!down) {
-            if (pending > 0 && GraspClient.waiting(player.uuid)) {
-                // A release sent in the last round trip before the ready
-                // signal must not turn into a shot on a high-latency link.
-                ClientPacketDistributor.sendToServer(GraspControl(pending, true))
-                denied(pending)
-                player.sendOverlayMessage(Component.translatable("item.axiombreaker.grasp.incomplete"))
-                return
-            }
+            if (pending > 0 && !GraspClient.unlocked(player.uuid))
+                ClientPacketDistributor.sendToServer(GraspControl(pending, cancel = false, pause = true))
             GraspClient.released(player.uuid)
             // Vanilla would otherwise send RELEASE_USE_ITEM before the final rotation.
             sendReleaseAngle(player)

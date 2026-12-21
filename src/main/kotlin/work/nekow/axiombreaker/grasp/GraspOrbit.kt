@@ -36,21 +36,16 @@ internal object GraspOrbit {
     private class Frame(val pose: Sample, val phase: Double, val mesh: List<LiftRenderer.Mesh>)
     private val orbits = linkedMapOf<Long, Orbit>()
 
-    fun show(id: Long, level: ClientLevel, order: List<BlockPos>, states: Array<BlockState>,
-             focus: Vec3, target: Int, elapsed: () -> Double) {
-        val count = minOf(target, order.size, states.size)
-        if (count <= 0) return
-        val random = Random(id xor focus.x.toBits())
-        val samples = minOf(512, count)
-        // Find the first tick on which each sampled block belongs to the
-        // actual consumed prefix. Stratification covers every converted layer.
-        val pieces = ArrayList<Piece>(samples)
-        for (i in 0 until samples) {
-            val first = i.toLong() * count / samples
-            val last = (i + 1L) * count / samples
-            val index = (first + random.nextLong((last - first).coerceAtLeast(1))).toInt()
-            val pos = order[index]
-            val state = states[index]
+    fun show(id: Long, level: ClientLevel, shards: List<GraspShard>, focus: Vec3,
+             target: Int, elapsed: () -> Double) {
+        if (shards.isEmpty()) return
+        // The orbital planes and spin must survive pauses, item changes
+        // and world reloads. The scene handle changes on every transition.
+        val random = Random(focus.x.toBits() xor focus.y.toBits().rotateLeft(19) xor focus.z.toBits().rotateLeft(41))
+        val pieces = ArrayList<Piece>(shards.size)
+        for ((i, shard) in shards.withIndex()) {
+            val index = GraspShard.index(i, shards.size, target)
+            val (pos, state) = shard
             if (state.isAir) continue
             val offset = Vec3.atCenterOf(pos).subtract(focus)
             val radial = if (offset.lengthSqr() > .01) offset.normalize() else Vec3(0.0, 1.0, 0.0)
@@ -59,12 +54,12 @@ internal object GraspOrbit {
             val tangent = if (cross.lengthSqr() > .001) cross.normalize()
                 else radial.cross(if (abs(radial.y) > .9) Vec3(1.0, 0.0, 0.0) else Vec3(0.0, 1.0, 0.0)).normalize()
             var begin = 0
-            while (begin < 55 && Grasp.converted(begin, count, count) <= index) begin++
+            while (begin < Grasp.DRAW && Grasp.converted(begin, target, target) <= index) begin++
             pieces += Piece(pos, state, begin, radial, tangent, offset.length(), random.nextDouble(),
                 random.nextDouble(2.0, 8.0).toFloat(), random.nextDouble(.85, 1.65))
         }
         orbits.entries.removeIf { it.value.level !== level }
-        orbits[id] = Orbit(level, focus, count, pieces, elapsed)
+        orbits[id] = Orbit(level, focus, target, pieces, elapsed)
     }
 
     fun hide(id: Long) { orbits.remove(id) }

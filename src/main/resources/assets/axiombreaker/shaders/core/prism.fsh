@@ -3,10 +3,14 @@
 
 uniform sampler2D SceneColor;
 uniform sampler2D SceneDepth;
+uniform sampler2D VolumeNoise;
 layout(location = 0) in vec3 viewPoint;
 layout(location = 1) flat in vec2 axis;
 layout(location = 2) flat in vec4 pane;
 layout(location = 3) in vec2 material;
+layout(location = 4) flat in vec2 depthAB;
+layout(location = 5) in vec3 worldRay;
+layout(location = 6) flat in vec3 emitter;
 layout(location = 0) out vec4 fragColor;
 
 // Do not bend a foreground wall or the player's body into a pane behind it.

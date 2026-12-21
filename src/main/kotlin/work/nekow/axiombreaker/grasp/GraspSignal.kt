@@ -7,6 +7,7 @@ import net.minecraft.network.codec.StreamCodec
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload
 import net.minecraft.resources.Identifier
 import net.minecraft.server.level.ServerPlayer
+import net.minecraft.world.level.block.Block
 import net.minecraft.world.phys.Vec3
 import net.neoforged.neoforge.network.registration.PayloadRegistrar
 import java.util.UUID
@@ -17,9 +18,10 @@ internal data class GraspSignal(
     val owner: UUID, val phase: Phase, val anchor: BlockPos = BlockPos.ZERO,
     val lift: Int = 0, val total: Int = 0, val positions: LongArray = longArrayOf(),
     val pitch: Float = 0f, val lever: Double = .0, val ticks: Int = 0, val focus: Vec3 = Vec3.ZERO,
-    val target: Int = positions.size
+    val target: Int = positions.size, val spent: Int = 0, val shards: List<GraspShard> = emptyList(),
+    val view: GraspView = GraspView(0.0, 0.0, 70)
 ) : CustomPacketPayload {
-    enum class Phase { LIFT, LAND, MARK, CHARGE, CLEAR }
+    enum class Phase { LIFT, LAND, MARK, CHARGE, PAUSED, CLEAR }
     override fun type() = TYPE
 
     companion object {
@@ -44,11 +46,21 @@ internal data class GraspSignal(
                 if (packet.phase == Phase.LIFT) {
                     buf.writeFloat(packet.pitch)
                     buf.writeDouble(packet.lever)
+                    buf.writeDouble(packet.view.near)
+                    buf.writeDouble(packet.view.top)
+                    buf.writeByte(packet.view.fov)
+                    buf.writeDouble(packet.view.far)
                 }
-                if (packet.phase == Phase.CHARGE) {
+                if (packet.phase == Phase.CHARGE || packet.phase == Phase.PAUSED) {
                     buf.writeVarInt(packet.ticks)
                     Vec3.STREAM_CODEC.encode(buf, packet.focus)
                     buf.writeVarInt(packet.target)
+                    buf.writeVarInt(packet.spent)
+                    buf.writeVarInt(packet.shards.size)
+                    for (shard in packet.shards) {
+                        buf.writeVarInt(Grasp.index(packet.anchor, shard.pos))
+                        buf.writeVarInt(Block.getId(shard.state))
+                    }
                 }
             }
 
@@ -66,12 +78,25 @@ internal data class GraspSignal(
                     index += (delta ushr 1) xor -(delta and 1)
                     Grasp.position(anchor, index).asLong()
                 }
-                return GraspSignal(owner, phase, anchor, lift, total, cells,
-                    if (phase == Phase.LIFT) buf.readFloat() else 0f,
-                    if (phase == Phase.LIFT) buf.readDouble() else .0,
-                    if (phase == Phase.CHARGE) buf.readVarInt() else 0,
-                    if (phase == Phase.CHARGE) Vec3.STREAM_CODEC.decode(buf) else Vec3.ZERO,
-                    if (phase == Phase.CHARGE) buf.readVarInt().also { require(it in 1..count) } else count)
+                val signal = GraspSignal(owner, phase, anchor, lift, total, cells)
+                return when (phase) {
+                    Phase.LIFT -> signal.copy(pitch = buf.readFloat(), lever = buf.readDouble(),
+                        view = GraspView(buf.readDouble(), buf.readDouble(), buf.readUnsignedByte().toInt(), buf.readDouble()))
+                    Phase.CHARGE, Phase.PAUSED -> {
+                        val ticks = buf.readVarInt()
+                        val focus = Vec3.STREAM_CODEC.decode(buf)
+                        val target = buf.readVarInt()
+                        val spent = buf.readVarInt()
+                        val samples = buf.readVarInt()
+                        require(ticks in 0..Grasp.DRAW && spent in 0..target && target in 1..total &&
+                            count + spent <= total && samples in 0..GraspShard.MAX)
+                        val shards = List(samples) {
+                            GraspShard(Grasp.position(anchor, buf.readVarInt()), Block.stateById(buf.readVarInt()))
+                        }
+                        signal.copy(ticks = ticks, focus = focus, target = target, spent = spent, shards = shards)
+                    }
+                    else -> signal
+                }
             }
         }
 
@@ -95,7 +120,7 @@ internal data class GraspSignal(
                 context.enqueueWork { GraspStaff.control(context.player() as ServerPlayer, packet) }
             }
             registry.playToServer(GraspScale.TYPE, GraspScale.codec) { packet, context ->
-                context.enqueueWork { GraspStaff.scale(context.player() as ServerPlayer, packet.radius, packet.share) }
+                context.enqueueWork { GraspStaff.scale(context.player() as ServerPlayer, packet.radius, packet.share, packet.fov) }
             }
         }
     }
@@ -103,12 +128,12 @@ internal data class GraspSignal(
 
 private fun id(path: String) = Identifier.fromNamespaceAndPath("axiombreaker", path)
 
-internal data class GraspScale(val radius: Int, val share: Int = 100) : CustomPacketPayload {
+internal data class GraspScale(val radius: Int, val share: Int = 100, val fov: Int = 70) : CustomPacketPayload {
     override fun type() = TYPE
     companion object {
         val TYPE = CustomPacketPayload.Type<GraspScale>(id("grasp_scale"))
         val codec = StreamCodec.composite(ByteBufCodecs.VAR_INT, GraspScale::radius,
-            ByteBufCodecs.VAR_INT, GraspScale::share, ::GraspScale)
+            ByteBufCodecs.VAR_INT, GraspScale::share, ByteBufCodecs.VAR_INT, GraspScale::fov, ::GraspScale)
     }
 }
 
@@ -122,8 +147,20 @@ internal data class GraspReady(val owner: UUID, val use: Int) : CustomPacketPayl
 }
 
 internal data class GraspShot(
-    val owner: UUID, val core: Vec3, val end: Vec3, val amount: Int, val impact: Boolean
+    val owner: UUID, val core: Vec3, val end: Vec3, val amount: Int, val impact: Boolean,
+    val startedAt: Long = -1L
 ) : CustomPacketPayload {
+    val flight get() = Grasp.flight(core, end)
+    val duration get() = flight + Grasp.IMPLODE
+    fun detonationTick(fallback: Long) = (if (startedAt >= 0L) startedAt else fallback) + duration
+
+    // Keep the first two authored ticks at their original rate, for the
+    // suppression and launch transients. Make up network transit time
+    // continuously through the remainder of the projectile and implosion.
+    fun timing(receivedAt: Long) = GraspShotTiming(receivedAt, duration,
+        if (startedAt < 0L) duration else (detonationTick(receivedAt) - receivedAt - 1L)
+            .coerceIn(3L, duration.toLong()).toInt())
+
     override fun type() = TYPE
     companion object {
         val TYPE = CustomPacketPayload.Type<GraspShot>(id("grasp_shot"))
@@ -134,22 +171,38 @@ internal data class GraspShot(
                 Vec3.STREAM_CODEC.encode(buf, packet.end)
                 buf.writeVarInt(packet.amount)
                 buf.writeBoolean(packet.impact)
+                buf.writeLong(packet.startedAt)
             }
             override fun decode(buf: FriendlyByteBuf) = GraspShot(buf.readUUID(),
                 Vec3.STREAM_CODEC.decode(buf), Vec3.STREAM_CODEC.decode(buf),
-                buf.readVarInt().also { require(it in 1..Grasp.CAPACITY) }, buf.readBoolean())
+                buf.readVarInt().also { require(it in 1..Grasp.CAPACITY) }, buf.readBoolean(), buf.readLong())
         }
     }
 }
 
-/** This packet only cancels an existing use. Vanilla owns both button edges,
- * duration, aim, inventory, and permissions. */
-internal data class GraspControl(val use: Int, val cancel: Boolean) : CustomPacketPayload {
+/** Shared client visual and audio cues use one corrected flight clock. */
+internal class GraspShotTiming(val receivedAt: Long, val duration: Int, val visualTicks: Int) {
+    fun age(elapsed: Double): Double = when {
+        elapsed <= 2.0 -> elapsed
+        elapsed >= visualTicks -> duration + elapsed - visualTicks
+        else -> 2.0 + (elapsed - 2.0) * (duration - 2.0) / (visualTicks - 2.0)
+    }
+
+    fun tickAt(authored: Int): Long = receivedAt + kotlin.math.ceil(when {
+        authored <= 2 -> authored.toDouble()
+        authored >= duration -> visualTicks + (authored - duration).toDouble()
+        else -> 2.0 + (authored - 2.0) * (visualTicks - 2.0) / (duration - 2.0)
+    }).toLong()
+}
+
+/** Vanilla owns button edges and duration. A matching pause request fences
+ * off a throw if READY is still in transit when the button is released. */
+internal data class GraspControl(val use: Int, val cancel: Boolean, val pause: Boolean = false) : CustomPacketPayload {
     override fun type() = TYPE
     companion object {
         val TYPE = CustomPacketPayload.Type<GraspControl>(id("grasp_control"))
         val codec = StreamCodec.composite(ByteBufCodecs.VAR_INT, GraspControl::use,
-            ByteBufCodecs.BOOL, GraspControl::cancel, ::GraspControl)
+            ByteBufCodecs.BOOL, GraspControl::cancel, ByteBufCodecs.BOOL, GraspControl::pause, ::GraspControl)
     }
 }
 

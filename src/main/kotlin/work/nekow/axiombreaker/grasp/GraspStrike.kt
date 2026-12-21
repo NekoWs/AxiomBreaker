@@ -41,7 +41,7 @@ internal object GraspStrike {
         val level = grip.level
         val start = grip.focus
         val end = target.end
-        val shot = GraspShot(player.uuid, start, end, amount, target.block != null)
+        val shot = GraspShot(player.uuid, start, end, amount, target.block != null, level.gameTime)
         GraspExcavation.submit(grip, end, Grasp.blastRadius(amount), shot, target.block)
         for (viewer in level.players()) {
             if (viewer === player || viewer.position().distanceToSqr(end) < 384.0 * 384.0 ||

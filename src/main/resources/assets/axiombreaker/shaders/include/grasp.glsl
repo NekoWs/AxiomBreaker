@@ -1,38 +1,11 @@
 // Grasp uses the same pre-HUD color and reversed depth as the glass facets.
-// All fields except the very short exposure are depth-tested world surfaces.
-float graspHash(vec3 p) {
-    p = fract(p * vec3(0.1031, 0.1030, 0.0973));
-    p += dot(p, p.yxz + 33.33);
-    return fract((p.x + p.y) * p.z);
-}
-
-float graspNoise(vec3 p) {
-    vec3 i = floor(p);
-    vec3 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    vec3 x = vec3(1.0, 0.0, 0.0);
-    vec3 y = x.zxy;
-    vec3 z = x.yzx;
-    return mix(mix(mix(graspHash(i), graspHash(i+x), f.x),
-                   mix(graspHash(i+y), graspHash(i+x+y), f.x), f.y),
-               mix(mix(graspHash(i+z), graspHash(i+x+z), f.x),
-                   mix(graspHash(i+y+z), graspHash(i+x+y+z), f.x), f.y), f.z);
-}
-
-float graspTurbulence(vec3 p) {
-    mat3 twist = mat3(0.00, 0.80, 0.60, -0.80, 0.36, -0.48, -0.60, -0.48, 0.64);
-    float v = 0.53 * graspNoise(p);
-    p = twist * p * 2.17 + 1.21;
-    v += 0.27 * graspNoise(p);
-    p = twist * p * 2.04 - 9.15;
-    v += 0.14 * graspNoise(p);
-    return v + 0.06 * graspNoise(twist * p * 2.11);
-}
-
+// Projected effects and world surfaces share the same emitter coordinates.
 vec3 dispersed(vec2 uv, vec2 offset) {
     vec3 c = through(uv, offset);
     return vec3(through(uv, offset * 0.74).r, c.g, through(uv, offset * 1.22).b);
 }
+
+#include <axiombreaker:grasp_magic.glsl>
 
 // The world terminates at four mathematical planes. Neighboring narrow
 // strips see *different* world coordinates, with no rubber-band deformation.
@@ -85,27 +58,46 @@ vec4 graspCore(vec2 q, vec2 uv, vec2 size, float time, float charge) {
     return vec4(mix(vec3(1.0), col, limb), pane.y * (1.0 - smoothstep(.48, .97, r)));
 }
 
-// A refractive, closed shell with a grazing reflection. Leave its interior
-// transparent enough for the converging stars and the actual impact site.
-vec4 graspShell(vec2 q, vec2 uv, vec2 size, float phase, float power) {
-    vec2 p = q / .85;
-    float r = length(p);
-    if (r > 1.09) discard;
-    vec2 n = p / max(.001, r);
-    float z = sqrt(max(.0, 1.0 - r*r));
-    float edge = abs(1.0 - r);
-    float rim = exp(-edge * 19.0);
-    float line = exp(-edge * 155.0);
-    float pull = smoothstep(.63, 1.0, phase);
-    float wave = sin(z * 26.0 + phase * 19.0 + p.x * 2.5);
-    float reflection = pow(max(0.0, dot(vec3(p,z), vec3(-.49,.68,.54))), 24.0);
-    vec2 bend = n * size.y / size * (r*z * (.048 + .08*pull) + .024 * rim);
-    vec3 col = dispersed(uv, bend * (1.0 + .15 * wave));
-    col *= .84 - .35 * pull;
-    col += vec3(.39, .74, 1.0) * (.13 + .72 * rim + .069 * wave + .52 * reflection);
-    col += vec3(1.0) * (line + .34 * pull * rim);
-    float alpha = .26 + .12 * power + .57 * rim + .15 * pull;
-    return vec4(col, pane.y * min(1.0, alpha) * (1.0 - smoothstep(1.0, 1.09, r)));
+// A shell in world space. Its leading surface intersects the ground at
+// the actual circular footprint even when viewed almost edge-on.
+vec4 graspShell(vec2 uv, vec2 size, float phase, float radius) {
+    vec3 ray = normalize(worldRay);
+    float z = dot(ray,emitter);
+    vec3 closest = z*ray - emitter;
+    float r = length(closest) / max(radius,.01);
+    if (r>1.075 || z < -radius) discard;
+    float depth = graspAirDepth(uv) * length(worldRay);
+    float nearZ = z - radius * sqrt(max(.0,1.0-r*r));
+    if (depth<nearZ) discard;
+    float contact = smoothstep(.0,.12*radius,depth-nearZ);
+    vec2 q = (uv - .5 - viewPoint.xy*.5)*size/size.y;
+    vec2 n = q / max(.001,length(q));
+    float s = sqrt(max(.0,1.0-r*r));
+    float pull = smoothstep(.61,1.0,phase);
+    vec3 face = (closest - ray*(s*radius))/radius;
+    vec2 gas = graspGas(face*3.2 - phase*1.5);
+    vec2 streak = graspGas(face.zxy*9.1 + .84*gas.xyx + phase*2.9);
+    float shift = .012*(streak.y-.5) + .024*(gas.x-.5);
+    float edge = abs(r-1.+shift);
+    float rim = exp(-14.*edge);
+    float caustic = exp(-117.*edge);
+    float bend = (.078+.074*pull)*r*s + rim*(.014+.032*gas.x);
+    vec3 c = dispersed(uv, n * size.y / size * (bend+.58*shift));
+    float inner = 1.-smoothstep(.81,1.0,r);
+    float shroud = smoothstep(.01,.34,phase)*(.72+.18*pull);
+    float shade = inner * smoothstep(.06,.32,phase);
+    c *= 1.-min(.98,.27*rim+.66*shade+.25*pull)*vec3(1.0,.89,.68);
+    c += vec3(.053,.115,.192)*shade*smoothstep(.43,.78,gas.y+.45*(streak.x-.5));
+    float lace = exp(-47.*abs(r-.87+shift*4.5)) * smoothstep(.29,.72,gas.y);
+    float halo = (.37*rim+.54*lace+.22*streak.y*rim)*(.51+gas.y);
+    c += vec3(.35,.66,1.)*halo;
+    c += vec3(.93,.982,1.)*((.36+.66*streak.y)*caustic+.25*rim*pull);
+    float glint = exp(-abs(q.y)*91.-abs(q.x)*6.);
+    float hot = exp(-r*(10.-3.*pull)) + .41*exp(-r*3.5);
+    c += vec3(.62,.81,1.)*(hot+.28*glint)*shroud;
+    c += vec3(.92,.96,1.)*shroud*(1.22*exp(-r*26.)+.51*glint*pull);
+    float inside = 1.-smoothstep(.99,1.074,r);
+    return vec4(c,pane.y*contact*inside*min(1.,.56+.44*rim+.14*pull+.29*shroud));
 }
 
 vec4 graspMach(vec2 q, vec2 uv, vec2 size, float phase, float power) {
@@ -114,9 +106,10 @@ vec4 graspMach(vec2 q, vec2 uv, vec2 size, float phase, float power) {
     if (abs(d) > .21) discard;
     float front = exp(-34.0 * abs(d));
     float back = exp(-51.0 * abs(d + .087));
-    float pressure = (.016 + .024 * power) * (front - .65 * back);
+    float mist = graspGas(vec3(q*4.,phase*2.3)).x;
+    float pressure = (.016 + .024 * power) * (front - .65 * back) * (.82+.35*mist);
     vec3 col = dispersed(uv, q / r * pressure * size.y / size);
-    col += vec3(.68, .87, 1.0) * (.91 * front + .34 * back) * (1.0 - .65 * phase);
+    col += vec3(.68, .87, 1.0) * (.78 * front + .26 * back) * (.32+1.11*mist) * (1.0 - .65 * phase);
     return vec4(col, pane.y * (1.0 - smoothstep(.03, .21, abs(d))));
 }
 
@@ -135,83 +128,76 @@ vec4 graspWave(vec2 q, vec2 uv, vec2 size, float age, float force) {
     return vec4(col, pane.y * (1.0 - smoothstep(0.01, 0.194, abs(front))));
 }
 
-// A rolling, turbulent photosphere. Sample a curved surface so the boiling
-// front turns over its own rim as the center rises and cools.
-vec4 graspFire(vec2 q, float age, float seed, bool cloud) {
-    float r = length(q);
-    if (r > 1.0) discard;
-    float depth = sqrt(max(0.0, 1.0 - dot(q, q)));
-    vec3 p = vec3(q, depth) * (cloud ? 2.35 : 3.8);
-    p.y -= age * (cloud ? 2.4 : 1.68);
-    p.z += age * 0.81 + seed * 7.13;
-    float broad = graspNoise(p * 0.98);
-    float boil = graspTurbulence(p + (broad - 0.5) * 1.68);
-    float flame = 1.0 - r + (boil - 0.57) * 0.83 + 0.27 * (broad - 0.49);
-    float density = smoothstep(0.06, 0.39, flame) * (1.0 - smoothstep(0.78, 1.0, r));
-    float heat = 1.13 * flame + 0.32 * boil + 0.21 * broad - 0.65 * age;
-    if (cloud) heat = 0.34 * flame + 0.75 * boil - 0.39 * age;
-    float roll = 0.75 * depth + 0.24 * q.y + 0.38 * broad;
-    vec3 cool = mix(vec3(0.026, 0.029, 0.065), vec3(0.34, 0.40, 0.51), roll * boil);
-    vec3 fire = mix(cool, vec3(0.87, 0.22, 0.034), smoothstep(0.15, 0.52, heat));
-    fire = mix(fire, vec3(1.0, 0.79, 0.32), smoothstep(0.41, 0.67, heat));
-    fire = mix(fire, vec3(1.0, 1.0, 0.94), smoothstep(0.58, 0.91, heat));
-    if (!cloud) {
-        float plasma = (1.0 - smoothstep(0.14, 0.92, age)) * smoothstep(0.06, 0.49, heat);
-        vec3 blue = mix(vec3(0.12, 0.54, 1.0), vec3(0.93, 1.0, 1.0), smoothstep(0.28, 0.7, heat));
-        fire = mix(fire, blue, plasma);
-        fire += vec3(0.13, 0.37, 0.56) * (1.0 - smoothstep(0.0, 0.55, age)) * boil;
-    }
-    return vec4(fire, pane.y * density);
-}
-
-vec4 graspExposure(vec2 uv, vec2 size, float phase, float energy) {
-    vec2 d = (uv - (0.5 + 0.5 * viewPoint.xy)) * size / size.y;
-    float r = length(d);
-    float a = atan(d.y, d.x);
-    vec3 scene = texture(SceneColor, uv).rgb;
-    float luma = dot(scene, vec3(0.2126, 0.7152, 0.0722));
-    float z = texture(SceneDepth, uv).r;
-    float contour = smoothstep(0.018, 0.18, (abs(dFdx(z)) + abs(dFdy(z))) / max(0.00001, z));
-    float stroke = grain(floor(a * 129.0));
-    float speed = smoothstep(0.66, 0.98, stroke) * smoothstep(0.12, 0.75, r + stroke * 0.21 - phase * 0.18);
-    float spike = 0.006 / max(0.002, abs(d.x)) + 0.0025 / max(0.001, abs(d.y));
-    float ring = exp(-145.0 * abs(r - 0.26 * phase * (1.0 + energy * 0.27)));
-    vec3 ink = vec3(0.009, 0.018, 0.043) + vec3(0.047, 0.11, 0.23) * luma * luma;
-    ink += vec3(0.45, 0.72, 1.0) * (0.85 * contour + speed * 0.67 + ring * 0.82);
-    ink += vec3(0.93, 1.0, 1.0) * ((0.13 + 0.43 * spike) * exp(-r * 2.3) + exp(-r * 16.0));
-    ink = mix(ink, vec3(1.0, 0.99, 0.87), 1.0 - smoothstep(0.05, 0.072, r - 0.029 * stroke));
-    return vec4(ink, pane.y);
-}
-
-// Reconstruct the distance from the emitter to the visible terrain using
-// reversed depth. Lighting falls off in blocks, independent of FOV or resolution.
-vec4 graspLight(vec2 uv, vec2 size, bool blast) {
-    vec3 scene = texture(SceneColor, uv).rgb;
-    float z = texture(SceneDepth, uv).r;
-    float depth = pane.w * max(0.000001, viewPoint.z) / max(0.000001, z);
-    vec2 ndc = uv * 2.0 - 1.0;
-    vec2 aspect = vec2(size.x / size.y, 1.0);
-    vec2 delta = (ndc * depth - viewPoint.xy * pane.w) * aspect / max(pane.z, 0.01);
-    float dist = length(vec3(delta, depth - pane.w));
-    vec2 screen = (ndc - viewPoint.xy) * aspect * 0.5;
+// Relight the visible terrain in world space. A fast pressure front moves
+// over the surface, followed by a broader pool of amber reflected light.
+vec4 graspLight(vec2 uv, vec2 size, bool blast, bool star) {
+    float depth = graspAirDepth(uv);
+    vec3 world = worldRay * depth;
+    vec3 delta = world - emitter;
+    vec2 screen = (uv-.5-.5*viewPoint.xy)*size/size.y;
     float r = length(screen);
-    float t = max(0.0, axis.x);
+    float t = max(.0, axis.x);
     float energy = axis.y;
-    float coverage = 1.0 - smoothstep(0.85, 1.85, length(viewPoint.xy));
-    float span = blast ? 16.0 + 112.0 * pow(clamp((energy - .24) / .76, .0, 1.0), 1.0 / .68) : 16.0 + 36.0 * energy;
-    float falloff = exp(-dist * 1.65 / span);
-    float wave = blast ? exp(-abs(dist - span * (1.0 - exp(-0.14 * t)) * 1.85) * 0.31) : 0.0;
-    float strength = blast ? 1.0 - smoothstep(1.0, 24.0, t) : 0.34 + 0.66 * energy;
-    float shadow = blast ? 0.73 : 0.50;
-    float high = smoothstep(0.78, 0.99, min(scene.b, max(scene.r, scene.g)));
-    float sky = 1.0 - smoothstep(0.000001, 0.00030, z);
-    float shade = shadow * (1.0 - high * (1.0 - sky)) * (0.65 + 0.35 * smoothstep(0.0, 0.65, r));
-    vec3 tinted = scene * (1.0 - shade * vec3(1.12, 0.93, 0.62));
-    vec3 color = blast ? mix(vec3(1.0, .94, .64), vec3(1.0, .29, .06), smoothstep(7.0, 26.0, t)) : vec3(.84, .94, 1.0);
-    float bloom = exp(-r * (blast ? 5.8 : 11.5)) * 0.19;
-    tinted += color * (falloff * (0.24 + 0.82 * scene) * (blast ? 1.55 : 0.76) + wave * 0.63 + bloom);
-    tinted += vec3(0.96, 0.98, 1.0) * falloff * falloff * (blast ? 1.28 : 0.34);
-    return vec4(tinted, pane.y * coverage * strength);
+    float coverage = 1.0 - smoothstep(1.12,2.12,length(viewPoint.xy));
+    float span = blast ? 14.+38.*energy : 17.+34.*energy;
+    float dist = length(delta);
+    float nearGlow = exp(-dist*1.27/span);
+    float sky = smoothstep(500.,1500.,depth);
+    float power = blast ? exp(-.047 * max(.0,t-3.5)) : .33+.67*energy;
+    float walk = (1.0-exp(-.092*t)) * 3.27 * span;
+    float ring = blast ? exp(-abs(dist-walk) * .23) * (1.-sky) : .0;
+    vec2 dir = screen/max(.001,r);
+    float border = min(min(uv.x,1.-uv.x),min(uv.y,1.-uv.y));
+    vec2 bend = dir*size.y/size*.029*ring*smoothstep(.0,.065,border);
+    vec3 scene = texture(SceneColor,uv+bend).rgb;
+    float shade = smoothstep(.08,.95,r);
+    // Resolve incident light on world-facing facets. A nearby tree or
+    // ridge briefly silhouettes against the blast instead of turning flat gold.
+    vec3 normal = cross(dFdx(world),dFdy(world));
+    normal /= max(.000001,length(normal));
+    if (dot(normal,world)>0.) normal = -normal;
+    vec3 toSource = vec3(.0,blast ? .41*span : .0,.0)-delta;
+    float diffuse = max(.0,dot(normal,toSource/max(.01,length(toSource))));
+    float bounce = blast ? .29 + 1.40*sqrt(diffuse) : 1.;
+    if (blast && sky < .5 && dist < span*2.7) {
+        vec2 source = .5 + .5*viewPoint.xy;
+        source.y += .19*span*pane.z/max(.15,pane.w);
+        float blocked = .0;
+        for (int i=1; i<=5; ++i) {
+            float u = float(i)*.125;
+            vec2 sampleUV = mix(uv,source,u);
+            float plane = 1./mix(1./depth,1./max(.15,pane.w),u);
+            float hit = graspDepth(sampleUV);
+            blocked += smoothstep(1.35,6.,plane-hit);
+        }
+        bounce *= 1.-.56*smoothstep(.0,2.6,blocked);
+    }
+    float white = smoothstep(.74,.98,min(scene.r,min(scene.g,scene.b)));
+    vec3 col = scene * (1.-vec3(.72,.61,.46)*(.56+.45*shade)*(1.-.52*white));
+    vec3 color = blast ? mix(vec3(1.0,.94,.77),vec3(1.,.43,.14),smoothstep(1.,13.,t)) : vec3(.77,.90,1.);
+    float projected = clamp(.5*pane.z*span/max(.15,pane.w),.038,1.12);
+    float bloom = exp(-r/max(.045,projected*.75))*(blast ? .27+.73*smoothstep(.47*pane.w,.94*pane.w,depth) : 1.);
+    vec3 incident = color*(.25+1.3*scene) + vec3(.16,.105,.037);
+    col += incident * (nearGlow * (blast ? 1.23*bounce : .76) + ring * .32);
+    col += color * (bloom * (blast ? .58 : .20) + nearGlow*nearGlow*.35);
+    if (blast) {
+        // Horizontal scattering from the luminous envelope, not a laser.
+        float rim = exp(-abs(screen.y-.015)*36.0-abs(screen.x)*3.8);
+        col += vec3(1.0,.725,.41)*rim * .70 * exp(-.101*t);
+    }
+    if (star) {
+        // A high core behind thin vanilla clouds needs a halo wider than
+        // its depth-tested disc. Opaque foreground terrain still occludes it.
+        float sizeOnScreen = max(.001,.5*pane.z*t/max(pane.w,.05));
+        float ratio = r/sizeOnScreen;
+        float visibility = max(smoothstep(.72*pane.w,pane.w,depth),
+            smoothstep(.51,.79,min(scene.r,min(scene.g,scene.b))));
+        float veil = exp(-ratio*.52);
+        float glow = exp(-abs(screen.y)/(.002+sizeOnScreen*.067)-2.8*abs(screen.x));
+        col += visibility * (vec3(.67,.852,1.)*(.45*veil+.18*glow)
+                + vec3(.99,.994,1.)*1.7*exp(-ratio*ratio*.56));
+    }
+    return vec4(col,pane.y * coverage * power);
 }
 
 // Flat pieces of the scene slide in opposite directions along the cut.
@@ -238,22 +224,6 @@ vec4 graspShear(vec2 q, vec2 uv, vec2 size) {
     return vec4(col, pane.y * mask);
 }
 
-vec4 graspSun(vec2 q, float age, float power) {
-    float r = length(q);
-    if (r > 1.0) discard;
-    float depth = sqrt(max(0.0, 1.0 - r*r));
-    float turbulence = graspTurbulence(vec3(q*8.0, depth*6.0-age*2.2));
-    float boundary = .79 + .035 * (turbulence-.5);
-    float surface = 1.0-smoothstep(boundary-.045,boundary+.015,r);
-    float glare = exp(-5.6*abs(r-boundary));
-    float plasma = exp(-78.0*abs(r-boundary));
-    vec3 corona = vec3(1.0,.39,.025) * glare;
-    corona += vec3(1.0,.93,.52)*plasma;
-    vec3 sun = mix(vec3(1.0,.70,.21), vec3(1.0,.995,.94), (1.0-smoothstep(.1,.51,r)));
-    sun += .14 * depth;
-    return vec4(mix(corona,sun,surface),pane.y * (1.0-smoothstep(.83,1.0,r)));
-}
-
 // A single shear at the projected bottom plane. Clamp its reflection to
 // the lower edge if a rapid upward pull has already put the ground offscreen.
 vec4 graspSever(vec2 uv, vec2 size) {
@@ -277,22 +247,15 @@ vec4 graspSever(vec2 uv, vec2 size) {
 // Incoming light bends inward with the charge. Preserve a quiet, optically
 // stable region at the crosshair no matter where the source is in the world.
 vec4 graspConvergence(vec2 uv, vec2 size) {
-    vec2 v = (uv - .5) * 2.0;
-    float edge = max(abs(v.x), abs(v.y));
-    if (edge < .46) discard;
-    float k = smoothstep(.46, 1.04, edge);
-    vec2 d = v * size / size.y;
-    float a = atan(d.y, d.x);
-    float seed = grain(floor(a * 93.0));
-    float slide = fract(length(d) * .87 + axis.x * (.033 + .043 * seed) + seed);
-    float rays = pow(slide, 8.0) * smoothstep(.64, .97, seed);
-    float facing = .5 + .5 * dot(normalize(d), viewPoint.xy);
-    float pressure = k * (.32 + .68 * facing);
-    vec3 col = dispersed(uv, v * (.003 + .018 * rays) * pressure);
-    col *= 1.0 - (.37 + .39 * axis.y) * k;
-    col += vec3(.05,.32,.96) * pressure * (.31 + .85 * rays);
-    col += vec3(.69,.93,1.0) * pow(rays, 3.0) * k;
-    return vec4(col, pane.y * k);
+    vec2 v = (uv-.5)*2.0;
+    float edge = smoothstep(.28,1.27,length(v));
+    float facing = .5+.5*dot(v / max(.001,length(v)),viewPoint.xy);
+    float pressure = edge * (.44+.56*facing);
+    vec2 d = v*.022 * pressure * (.49+.51*axis.y);
+    vec3 col = .63*dispersed(uv,d)+.37*texture(SceneColor,uv+d*.38).rgb;
+    col *= 1.-vec3(.60,.49,.35)*edge;
+    col += vec3(.31,.53,.84)*pressure*.29;
+    return vec4(col,pane.y*edge);
 }
 
 // These quads cover only faces opened by a committed excavation batch.
@@ -302,28 +265,45 @@ vec4 graspAfterheat(vec2 uv) {
     if (z < .000001 || abs(z * 1.00010 - gl_FragCoord.z) > z * .00035) discard;
     float age = axis.x;
     float fade = smoothstep(3.0, 15.0, age) * (1.0 - smoothstep(76.0, 186.0, age));
-    float rock = graspNoise(vec3(material * .32, 7.4));
-    float band = graspNoise(vec3(material * 1.17 + rock * 2.4, 4.7));
-    float seams = 1.0 - smoothstep(.012, .064, abs(band - .52));
-    float glow = (.34 + .58 * rock + .42 * seams) * (.9 + .1 * sin(age * .17 + rock * 16.0));
+    // Heat lingers in fissures. The broad faces cool to charcoal well
+    // before the hottest cracks, keeping the actual block silhouettes.
+    vec2 ash = graspGas(vec3(material/16.0, 17.0));
+    vec2 stone = graspGas(vec3(material/4.0 + ash*1.67, 7.0));
+    vec2 fine = graspGas(vec3(material + stone*1.27, 3.5));
+    float rock = .51*ash.x + .33*stone.x + .16*fine.x;
+    float seam = abs(stone.y*.72 + .28*fine.y - .51);
+    float aa = clamp(fwidth(seam),.002,.057);
+    float cracks = 1.0 - smoothstep(.004,.022+aa,seam);
+    float cooling = smoothstep(15.,170.,age);
+    float field = smoothstep(.25+.37*cooling,.68+.28*cooling,rock);
+    float heat = field*(.74+.22*fine.y)+cracks*(.27+1.1*field);
     vec3 scene = texture(SceneColor, uv).rgb;
-    vec3 hot = scene * .58 + vec3(1.0,.15,.012) * glow;
-    hot += vec3(1.0,.65,.17) * seams * rock * .75;
-    return vec4(hot, pane.y * fade * .88);
+    vec3 charred = scene*(.27 + .37*stone.y) + vec3(.033,.024,.021)*ash.y;
+    vec3 emission = vec3(1.54,.286,.029)*heat*heat;
+    emission += vec3(.48,.062,.01)*field + vec3(.95,.47,.14)*cracks*field*field;
+    vec3 hot = 1.-(1.-charred)*exp(-emission);
+    return vec4(hot,pane.y*fade*.93);
 }
 
 vec4 grasp(vec2 uv, vec2 size) {
-    if (pane.x == 25.0) return graspShell(material, uv, size, axis.x, axis.y);
+    if (pane.x == 33.0) return graspGlint(material, axis.x, axis.y);
+    if (pane.x == 32.0) return graspFlyby(uv, size, axis.x, axis.y);
+    if (pane.x == 27.0) return graspLaunch(uv, size, axis.x, axis.y);
+    if (pane.x == 28.0) return graspRail(material, uv, size, axis.x, axis.y);
+    if (pane.x == 29.0) return graspLight(uv,size,false,true);
+    if (pane.x == 30.0) return graspImpact(uv, size, axis.x, axis.y, true);
+    if (pane.x == 31.0) return graspDust(uv, axis.x, axis.y);
+    if (pane.x == 25.0) return graspShell(uv, size, axis.x, axis.y);
     if (pane.x == 26.0) return graspMach(material, uv, size, axis.x, axis.y);
     if (pane.x == 22.0) return graspSever(uv, size);
     if (pane.x == 23.0) return graspConvergence(uv, size);
     if (pane.x == 24.0) return graspAfterheat(uv);
-    if (pane.x == 16.0) return graspSun(material, axis.x, axis.y);
+    if (pane.x == 16.0) return graspNova(uv, axis.x, axis.y);
     if (pane.x == 21.0) return graspShear(material, uv, size);
-    if (pane.x >= 19.0) return graspLight(uv, size, pane.x == 19.0);
+    if (pane.x >= 19.0) return graspLight(uv, size, pane.x == 19.0, false);
     if (pane.x == 13.0) return graspEdge(material, uv, size, axis.x, axis.y);
     if (pane.x == 14.0) return graspCore(material, uv, size, axis.x, axis.y);
     if (pane.x == 15.0) return graspWave(material, uv, size, axis.x, axis.y);
-    if (pane.x == 17.0) return graspExposure(uv, size, axis.x, axis.y);
-    return graspFire(material, axis.x, axis.y, pane.x == 18.0);
+    if (pane.x == 17.0) return graspImpact(uv, size, axis.x, axis.y, false);
+    return graspJet(material, uv, axis.x, axis.y);
 }

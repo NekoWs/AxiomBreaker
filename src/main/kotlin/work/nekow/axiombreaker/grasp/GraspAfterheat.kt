@@ -25,6 +25,9 @@ import kotlin.math.roundToInt
 internal object GraspAfterheat {
     private val key = ContextKey<List<Draw>>(Identifier.fromNamespaceAndPath("axiombreaker", "grasp_heat"))
     private class Pending(val start: Long, val packet: GraspHeat, var delay: Int = 3)
+    private val clearing = linkedMapOf<Long, GraspHeat>()
+    private var firstCut = 0L
+    private var lastCut = 0L
     private val pending = ArrayDeque<Pending>()
     private val hot = ArrayDeque<Patch>()
     private var world: ClientLevel? = null
@@ -53,10 +56,16 @@ internal object GraspAfterheat {
     fun receive(packet: GraspHeat) {
         val level = Minecraft.getInstance().level ?: return
         if (world !== level) reset(level)
-        pending.addLast(Pending(level.gameTime, packet))
+        // Adjacent excavation slices temporarily expose one another. Merge
+        // their exact removal masks before building the glowing wall.
+        if (clearing.isEmpty()) firstCut = level.gameTime
+        lastCut = level.gameTime
+        val section = clearing.getOrPut(packet.section) { GraspHeat(packet.section, BitSet(4096)) }
+        section.removed.or(packet.removed)
     }
 
     private fun reset(level: ClientLevel?) {
+        clearing.clear()
         pending.clear()
         hot.clear()
         world = level
@@ -130,11 +139,21 @@ internal object GraspAfterheat {
         if (level == null) return
         val now = level.gameTime
         while (hot.isNotEmpty() && now - hot.first().start >= 186) hot.removeFirst()
-        // Vanilla publishes section deltas at the end of a server tick.
-        // Give those updates time to arrive before sampling the exposed wall.
+        // Allow the last vanilla section deltas to arrive. Bound the wait
+        // even if a slow excavation keeps producing new slices.
+        if (clearing.isNotEmpty() && (now - lastCut >= 3 || now - firstCut >= 10)) {
+            for (packet in clearing.values) pending.addLast(Pending(firstCut, packet))
+            clearing.clear()
+        }
+        if (pending.isEmpty()) return
+        // Keep the first large crater's mesh build out of a single frame.
+        // Each slice is already a complete 16³ section, so there are no
+        // partial rectangles to carry between client ticks.
+        val deadline = System.nanoTime() + 5_000_000L
         repeat(pending.size) {
             val work = pending.removeFirst()
             if (now - work.start < work.delay) pending.addLast(work) else bake(level, work)
+            if (System.nanoTime() >= deadline) return
         }
     }
 

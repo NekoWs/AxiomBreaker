@@ -1,4 +1,4 @@
-"""Render the eleven new Stable Audio takes and two blast reflections."""
+"""Mix fourteen Stable Audio takes into eleven direct cues and two reflections."""
 
 import numpy as np
 import subprocess
@@ -62,11 +62,20 @@ def ready():
 
 
 def fire():
-    mix = one("fire", 3.0, -14, 85, 14500, speed=.94, tail=.95)
-    impact_bass(mix, 0, .32, 148, 54, .11)
-    # The launch transient leads and the wake recedes into the impact.
+    mix = bus(3.0)
+    layer(mix, "grasp_launch_wake_v3", 0, -18, speed=-1.03, length=.10,
+          low=220, high=9200, fade_in=.060, fade_out=.011)
+    layer(mix, "grasp_launch_accent_v3", .095, -8, length=1.65,
+          low=90, high=15500, fade_in=.001, fade_out=.49)
+    layer(mix, "grasp_launch_wake_v3", .103, -13, speed=.97, length=2.4,
+          low=85, high=14500, fade_in=.007, fade_out=.76)
+    layer(mix, "grasp_fire_v3", .105, -20, speed=.95, length=1.7,
+          low=120, high=13500, fade_in=.009, fade_out=.65)
+    impact_bass(mix, .10, .35, 166, 40, .20)
     t = clock(3.0)
-    return mix * (1 - .71 * np.clip((t - .065) / .26, 0, 1))
+    # Retain the initial release and its Doppler tail through arrival,
+    # but avoid competing with the following detonation.
+    return mix * (1 - .53 * np.clip((t - .42) / .35, 0, 1))
 
 
 def sonic():
@@ -85,6 +94,8 @@ def blast():
           fade_in=.012, fade_out=1.25)
     layer(mix, "grasp_sever_v3", .006, -20, length=.9, low=150, high=14500,
           fade_in=.002, fade_out=.37)
+    layer(mix, "grasp_blast_celestial_v3", .018, -16, length=6.8, low=700, high=15500,
+          fade_in=.007, fade_out=1.35)
     impact_bass(mix, 0, .78, 116, 31, .25)
     return mix
 
@@ -110,6 +121,15 @@ def render_cue(name, mix, loop=False):
         peak = peak_db(mix)
         if peak > limit:
             mix *= 10 ** ((limit - peak) / 20)
+        if name == "fire":
+            mix *= .76
+            mix *= 1 - .16 * np.clip((clock(3.0) - .37) / .32, 0, 1)
+        elif name == "sonic":
+            # Preserve the leading crack. Taper the reverse suction before
+            # a latency-compensated collapse can land on its loudest part.
+            t = clock(.70)
+            mix *= 1 + 1.95 * np.clip((.39 - t) / .25, 0, 1)
+            mix *= 1 - .72 * np.clip((t - .146) / .31, 0, 1)
     path = SOUNDS / ((name if name.startswith("vault/") else "grasp_" + name) + ".ogg")
     subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "f32le",
                     "-ar", str(RATE), "-ac", "1", "-i", "-", "-c:a", "libvorbis",
@@ -149,22 +169,28 @@ def check_release(rendered):
     channels = (direct + .75 * left + .12 * right, direct + .75 * right + .12 * left,
                 direct + .75 * (left + right))
     sonic = pitched(rendered["sonic"], 1.0)
-    worst = (-np.inf, 0, 0)
+    worst = (-np.inf, 0, 0, 0)
+    # GraspShotTiming keeps the two-tick windup intact. Include every
+    # compressed contact/detonation pair, plus the full synthetic timeline.
+    timings = {(2 + int(np.ceil((flight - 2) * (duration - 2) / (flight + 12))), duration)
+               for flight in range(5, 10) for duration in range(3, flight + 15)}
     # Match Grasp.power: a full 32³ cube now reaches the pitch floor.
     for count in (1, 27, 81, 243, 729, 4913, 8192, 16384, 24576, 32768):
         power = .24 + .76 * min(1, (np.cbrt(count) - 1) / 31) ** .68
         shot = pitched(rendered["fire"], 1.03 - .1 * power)
         for channel in channels:
             blast = pitched(channel, 1.02 - .12 * power)
-            for ticks in range(5, 10):
+            for ticks, detonation in timings:
                 arrival = ticks * 4 * frames(.05)
-                impact = arrival + 14 * 4 * frames(.05)
+                impact = detonation * 4 * frames(.05)
                 mixed = np.zeros(max(len(shot), arrival + len(sonic), impact + len(blast)))
-                mixed[:len(shot)] += shot
-                mixed[arrival:arrival + len(sonic)] += sonic
+                gain = .50 if detonation < 10 else 1.
+                mixed[:len(shot)] += shot * gain
+                mixed[arrival:arrival + len(sonic)] += sonic * gain
                 mixed[impact:impact + len(blast)] += blast
-                worst = max(worst, (20 * np.log10(np.max(np.abs(mixed))), count, ticks))
-    print("Release with sonic and reflections: %.2fdBTP (%d blocks, %d-tick flight)" % worst)
+                worst = max(worst, (20 * np.log10(np.max(np.abs(mixed))), count, ticks, detonation))
+    print(f"{len(timings)} timing pairs with sonic and reflections: " +
+          "%.2fdBTP (%d blocks, contact at %d, detonation at %d)" % worst)
     if worst[0] >= -1:
         raise ValueError("Concurrent release, sonic and blast cues exceed peak budget")
 
@@ -177,8 +203,8 @@ def main():
         rendered[name] = render_cue(name, reflection(left))
     power_delta = 10 * np.log10(np.mean(rendered["blast"] ** 2) / np.mean(rendered["fire"] ** 2))
     print(f"Blast average level above launch: {power_delta:.2f}dB")
-    if power_delta < 5:
-        raise ValueError("Insufficient blast contrast")
+    if not 9 <= power_delta <= 14:
+        raise ValueError("Launch and detonation contrast outside the desired range")
     check_release(rendered)
 
 

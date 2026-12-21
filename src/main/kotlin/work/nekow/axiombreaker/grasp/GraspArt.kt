@@ -89,7 +89,7 @@ internal class GraspArt(frame: ProceduralFrame, origin: Vec3) : GraspBrush(frame
                     effects * (1 - ease(field.severAge / .39)))
             }
         }
-        if (field.charging) charge(field)
+        if (field.charging || field.paused) charge(field)
     }
 
     private fun boundary(box: AABB, power: Double, surge: Double) {
@@ -330,8 +330,8 @@ internal class GraspArt(frame: ProceduralFrame, origin: Vec3) : GraspBrush(frame
         val flash = if (age in .0.. .53 && !mc.options.hideLightningFlash().get())
             (1 - ease(age / .53)) * effects else .0
         if (effects > .0) {
-            GlassOptics.grasp(20, at, Vec3.ZERO, Vec3.ZERO, t, power, effects * (.26 + .62 * f + .12 * flash))
-            if (field.signal.owner == mc.player?.uuid)
+            GlassOptics.grasp(29, at, Vec3.ZERO, Vec3.ZERO, r, power, effects * (.26 + .62 * f + .12 * flash))
+            if (!field.paused && field.signal.owner == mc.player?.uuid)
                 GlassOptics.grasp(23, at, Vec3.ZERO, Vec3.ZERO, t, ease((f - .60) / .40),
                     effects * (.12 + .72 * f) * if (age < .0) 1.0 else .24 + .76 * flash)
         }
