@@ -9,7 +9,7 @@ import kotlin.math.sqrt
 /** Two sight rays define a fan with its vertex at the caster's eyes. Within
  * the fan's angular limit a reversed stroke sweeps the same blocks in reverse. */
 internal class RiftPlane private constructor(
-    val eye: Vec3, val forward: Vec3, val along: Vec3, val slope: Double,
+    val eye: Vec3, val forward: Vec3, val along: Vec3, val slope: Double, val reach: Double,
 ) {
     val normal = along.cross(forward)
     val tension = (slope / .19).coerceAtMost(1.0)
@@ -27,11 +27,13 @@ internal class RiftPlane private constructor(
 
     // Minecraft's quantised sin/cos can tilt the bisector of a symmetric
     // stroke. Include block centres on both edges and the last half-voxel
-    // of normal displacement at radius 56. Entities supply their own extent.
-    fun contains(delta: Vec3, padding: Double = 1.0 / 256): Boolean {
-        val z = delta.dot(forward)
-        return z + padding >= NEAR && delta.lengthSqr() <= (RANGE + padding) * (RANGE + padding) &&
-            abs(delta.dot(along)) <= z * SPREAD + padding
+    // of normal displacement at the range limit. Entities supply their own extent.
+    fun contains(delta: Vec3, padding: Double = 1.0 / 256) = contains(delta.x, delta.y, delta.z, padding)
+
+    fun contains(dx: Double, dy: Double, dz: Double, padding: Double = 1.0 / 256): Boolean {
+        val depth = dx * forward.x + dy * forward.y + dz * forward.z
+        return depth + padding >= NEAR && dx * dx + dy * dy + dz * dz <= (reach + padding) * (reach + padding) &&
+            abs(dx * along.x + dy * along.y + dz * along.z) <= depth * SPREAD + padding
     }
 
     fun hits(box: AABB): Boolean {
@@ -42,24 +44,24 @@ internal class RiftPlane private constructor(
     }
 
     companion object {
-        const val NEAR = 2.0
-        const val RANGE = 56.0
-        const val SPREAD = 1.75
+        const val NEAR = .85
+        const val SPREAD = 3.75
+        const val MAX_REACH = 544
         private val threshold = cos(Math.toRadians(1.5))
 
-        fun between(eye: Vec3, start: Vec3, end: Vec3): RiftPlane? {
+        fun between(eye: Vec3, start: Vec3, end: Vec3, reach: Double = 256.0): RiftPlane? {
             val a = start.normalize()
             val b = end.normalize()
             val dot = a.dot(b)
             if (dot !in -.99999..threshold || a.lengthSqr() < .99 || b.lengthSqr() < .99) return null
             val halfSlope = sqrt((1 - dot) / (1 + dot))
             if (halfSlope <= SPREAD) {
-                return RiftPlane(eye, a.add(b).normalize(), b.subtract(a).normalize(), halfSlope)
+                return RiftPlane(eye, a.add(b).normalize(), b.subtract(a).normalize(), halfSlope, reach)
             }
             // Beyond the field of view keep the final ray under the crosshair.
             val back = a.subtract(b.scale(dot)).normalize()
             val forward = b.add(back.scale(SPREAD)).normalize()
-            return RiftPlane(eye, forward, b.scale(SPREAD).subtract(back).normalize(), SPREAD)
+            return RiftPlane(eye, forward, b.scale(SPREAD).subtract(back).normalize(), SPREAD, reach)
         }
     }
 }

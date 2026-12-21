@@ -12,6 +12,7 @@ import net.minecraft.gametest.framework.TestData
 import net.minecraft.network.FriendlyByteBuf
 import net.minecraft.resources.Identifier
 import net.minecraft.resources.ResourceKey
+import net.minecraft.server.level.ChunkTrackingView
 import net.minecraft.world.InteractionHand
 import net.minecraft.world.InteractionResult
 import net.minecraft.world.entity.Entity
@@ -34,10 +35,11 @@ import net.neoforged.neoforge.event.entity.living.LivingEntityUseItemEvent
 import net.neoforged.neoforge.event.level.BlockEvent
 import net.neoforged.neoforge.event.level.block.BreakBlockEvent
 import work.nekow.axiombreaker.rift.RiftControl
+import work.nekow.axiombreaker.rift.RiftFault
 import work.nekow.axiombreaker.rift.RiftMove
 import work.nekow.axiombreaker.rift.RiftPlane
+import work.nekow.axiombreaker.rift.RiftSight
 import work.nekow.axiombreaker.rift.RiftSignal
-import work.nekow.axiombreaker.rift.RiftSlide
 import work.nekow.axiombreaker.rift.RiftStaff
 import work.nekow.axiombreaker.rift.RiftTerrain
 import work.nekow.axiombreaker.rift.SlipPlane
@@ -56,6 +58,8 @@ object RiftCheck {
             override fun run(helper: GameTestHelper) {
                 geometry()
                 cast(helper)
+                terrain(helper)
+                helper.succeed()
             }
         })
     }
@@ -66,22 +70,26 @@ object RiftCheck {
         val eye = Vec3(2.5, 123.5, 5.5)
         val a = Vec3(-.25, .0, 1.0)
         val b = Vec3(.25, .0, 1.0)
-        val plane = RiftPlane.between(eye, a, b)!!
-        val reversed = RiftPlane.between(eye, b, a)!!
+        val plane = RiftPlane.between(eye, a, b, 56.0)!!
+        val reversed = RiftPlane.between(eye, b, a, 56.0)!!
         check(plane.along.dot(reversed.along) < -.999)
         check(plane.normal.dot(reversed.normal) < -.999)
-        check(SlipPlane(plane).step == BlockPos(6, 0, 0))
-        check(SlipPlane(reversed).step == BlockPos(-6, 0, 0))
+        check(SlipPlane(plane).step == BlockPos(11, 6, 0))
+        check(SlipPlane(reversed).step == BlockPos(-11, 6, 0))
         check(SlipPlane(plane).normal.dot(SlipPlane(reversed).normal) > .999)
-        check(SlipPlane(plane).includes(BlockPos.containing(eye).offset(0, 40, 10)))
-        check(!SlipPlane(plane).includes(BlockPos.containing(eye).offset(0, 41, 10)))
+        check(SlipPlane(plane).includes(BlockPos.containing(eye).offset(0, 96, 10)))
+        check(!SlipPlane(plane).includes(BlockPos.containing(eye).offset(0, 97, 10)))
+        check(SlipPlane(plane).includes(BlockPos.containing(eye).offset(0, -96, 10)))
+        check(!SlipPlane(plane).includes(BlockPos.containing(eye).offset(0, -97, 10)))
+        check(SlipPlane(plane).stepAt(BlockPos.containing(eye).south(4)) == BlockPos(11, 6, 0))
+        check(SlipPlane(plane).stepAt(BlockPos.containing(eye).south(4).below()) == BlockPos(-11, -6, 0))
         check(RiftPlane.between(eye, a, a) == null)
         check(RiftPlane.between(eye, Vec3.ZERO, b) == null)
         check(RiftPlane.between(eye, a, a.reverse()) == null)
         check(RiftPlane.between(eye, a, Vec3(-.24, .0, 1.0)) == null)
         fun cells(p: RiftPlane): Set<BlockPos> {
             val positions = mutableSetOf<BlockPos>()
-            RiftTerrain.visit(p) { pos, _ -> check(positions.add(pos)) }
+            RiftTerrain.visit(p) { pos -> check(positions.add(pos)) }
             return positions
         }
         val sampled = cells(plane)
@@ -91,31 +99,43 @@ object RiftCheck {
         // Use the game's actual trigonometry, and a standing player's eye
         // height offset from the block centre. Both outer edges are inclusive.
         val horizontal = RiftPlane.between(eye.add(.0, .12, .0), Entity.calculateViewVector(0f, -10f),
-            Entity.calculateViewVector(0f, 10f))!!
+            Entity.calculateViewVector(0f, 10f), 56.0)!!
         val expected = buildSet {
-            for (z in 2..56) for (x in -56..56) {
-                if (x * x + z * z <= 56 * 56 && kotlin.math.abs(x) <= z * 1.75)
+            for (z in 1..56) for (x in -56..56) {
+                if (x * x + z * z <= 56 * 56 && kotlin.math.abs(x) <= z * 3.75)
                     add(BlockPos.containing(eye).offset(x, 0, z))
             }
         }
         check(cells(horizontal) == expected)
-        val vertical = RiftPlane.between(eye, Vec3(.0, -.25, 1.0), Vec3(.0, .25, 1.0))!!
+        val far = RiftPlane.between(eye, a, b, 288.0)!!
+        check(far.hits(AABB(BlockPos.containing(eye).offset(119, 0, 200))))
+        check(!far.hits(AABB(BlockPos.containing(eye).south(290))))
+        check(!far.hits(AABB(BlockPos.containing(eye).north(90))))
+        RiftFault.trace(far, { _, _ -> 121 }) { _, _ -> error("A level stroke dug into the flat floor") }
+        val pitched = RiftPlane.between(eye, Vec3(-.25, -.38, 1.0), Vec3(.25, -.38, 1.0))!!
+        val incision = mutableMapOf<BlockPos, Int>()
+        RiftFault.trace(pitched, { _, z -> if (z == 11) 146 else 121 }) { pos, depth ->
+            check(incision.put(pos, depth) == null && depth in 1..16)
+            check(pos.y == 121) { "A side column jumped from the ground onto a roof" }
+        }
+        check(incision.size >= 60 && incision.values.max() >= 10)
+        val vertical = RiftPlane.between(eye, Vec3(.0, -.25, 1.0), Vec3(.0, .25, 1.0), 56.0)!!
         check(cells(vertical).all { it.x == 2 })
-        check(SlipPlane(vertical).step == BlockPos(0, 6, 0))
+        check(SlipPlane(vertical).step == BlockPos(6, 11, 0))
         val diagonal = Vec3(.26, -.34, 1.0)
-        val tilted = RiftPlane.between(eye, a, diagonal)!!
+        val tilted = RiftPlane.between(eye, a, diagonal, 56.0)!!
         val slip = SlipPlane(tilted)
-        check(kotlin.math.abs(Vec3.atLowerCornerOf(slip.step).dot(tilted.normal)) < 1)
+        check(kotlin.math.abs(Vec3.atLowerCornerOf(slip.step).dot(slip.normal) - 6.0) <= .87)
         val sloped = cells(tilted)
-        check(sloped.isNotEmpty() && sloped == cells(RiftPlane.between(eye, diagonal, a)!!))
+        check(sloped.isNotEmpty() && sloped == cells(RiftPlane.between(eye, diagonal, a, 56.0)!!))
         for (pos in sloped) {
             val delta = Vec3.atCenterOf(pos).subtract(eye)
             check(tilted.contains(delta) && kotlin.math.abs(delta.dot(tilted.normal)) <= .50001)
         }
         val buffer = FriendlyByteBuf(Unpooled.buffer())
         try {
-            for (phase in RiftSignal.Phase.entries) {
-                val signal = RiftSignal(34, phase, eye, a, b, 15327)
+            for (phase in RiftSignal.Phase.entries) for (terrain in listOf(false, true)) {
+                val signal = RiftSignal(34, phase, eye, a, b, 15327, 250, terrain)
                 RiftSignal.codec.encode(buffer, signal)
                 check(RiftSignal.codec.decode(buffer) == signal)
             }
@@ -124,12 +144,6 @@ object RiftCheck {
                 RiftControl.codec.encode(buffer, control)
                 check(RiftControl.codec.decode(buffer) == control)
             }
-            val piece = RiftSlide.Part(BlockPos(-43, 132, -4), Blocks.GRANITE.defaultBlockState())
-            val slide = RiftSlide(985, BlockPos.containing(eye), slip.step, slip.normal, listOf(piece))
-            RiftSlide.codec.encode(buffer, slide)
-            val copy = RiftSlide.codec.decode(buffer)
-            check(copy.id == 985L && copy.normal == slip.normal && copy.step == slip.step)
-            check(copy.parts.single().pos == piece.pos && copy.parts.single().state === piece.state)
             check(!buffer.isReadable)
         } finally {
             buffer.release()
@@ -151,7 +165,13 @@ object RiftCheck {
         check(!originalRule)
         val template = helper.absoluteVec(Vec3(.5, 100.0, .5))
         val root = Vec3(floor(template.x / 16) * 16 + 8.5, template.y, floor(template.z / 16) * 16 + 2.5)
-        player.snapTo(root, 15f, 0f)
+        fun snap(yaw: Float, pitch: Float = 0f) {
+            player.snapTo(root, yaw, pitch)
+            player.setChunkTrackingView(ChunkTrackingView.of(player.chunkPosition(), 16))
+            val cp = player.chunkPosition()
+            for (x in cp.x() - 2..cp.x() + 2) for (z in cp.z() - 2..cp.z() + 2) level.getChunk(x, z)
+        }
+        snap(15f)
         val eye = player.eyePosition
         val origin = BlockPos.containing(eye)
         val stone = origin.offset(0, 0, 4)
@@ -159,13 +179,14 @@ object RiftCheck {
         val bedrock = origin.offset(2, 0, 4)
         val chest = origin.offset(-2, 0, 4)
         val water = origin.offset(4, 0, 4)
-        val missed = origin.offset(0, 2, 4)
-        val below = origin.offset(0, -1, 4)
+        val missed = origin.offset(0, 2, -4)
+        val below = origin.offset(0, -1, -4)
         val behind = origin.offset(0, 0, -3)
         val samples = mapOf(stone to Blocks.STONE, protected to Blocks.STONE, bedrock to Blocks.BEDROCK,
             chest to Blocks.CHEST, chest.west() to Blocks.OAK_PLANKS, water to Blocks.WATER,
             missed to Blocks.STONE, below to Blocks.STONE, behind to Blocks.STONE)
-        val landing = stone.east(6)
+        val step = BlockPos(11, 6, 0)
+        val landing = stone.offset(step)
         val strip = origin.south(8)
         val wall = buildMap {
             for (x in -6..0) for (y in 0..3) {
@@ -178,7 +199,7 @@ object RiftCheck {
                 put(strip.offset(x, y, 0), block.defaultBlockState())
             }
         }
-        val original = (samples.keys + landing + stone.above() + protected.east(6) + wall.keys + wall.keys.map { it.east(6) })
+        val original = (samples.keys + landing + stone.above() + protected.offset(step) + wall.keys + wall.keys.map { it.offset(step) } + strip.subtract(step) + strip.offset(step))
             .associateWith(level::getBlockState)
         check(original.values.all { it.isAir }) { "Rift test region is occupied" }
         val hit = helper.spawnWithNoFreeWill(EntityTypes.COW, helper.relativeVec(root.add(.0, .6, 3.0))).apply {
@@ -226,11 +247,11 @@ object RiftCheck {
 
         fun clearCooldown() = player.cooldowns.removeCooldown(cooldown)
         fun begin(hand: InteractionHand) {
-            player.snapTo(root, 15f, 0f)
+            snap(15f)
             check(player.getItemInHand(hand).use(level, player, hand).consumesAction())
             check(player.isUsingItem && player.usedItemHand == hand)
         }
-        fun turn() = player.snapTo(root, -15f, 0f)
+        fun turn() = snap(-15f)
         fun release() {
             turn()
             player.releaseUsingItem()
@@ -313,8 +334,8 @@ object RiftCheck {
                 check(!RiftMove.movable(level, stone, unsafe.defaultBlockState())) { "Unsafe material: $unsafe" }
             }
             fun checkRollback(cost: Int, vararg positions: BlockPos) {
-                val row = positions.map { RiftSlide.Part(it, level.getBlockState(it)) }
-                val target = positions.first().east(6)
+                val row = positions.map { RiftTerrain.Part(it, level.getBlockState(it)) }
+                val target = positions.first().offset(step)
                 var writes = 0
                 check(RiftMove.commit(level, job, row) { writes += it } == 0)
                 check(cost == writes && level.getBlockState(target).isAir)
@@ -371,6 +392,8 @@ object RiftCheck {
             player.setItemInHand(main, other)
             interrupted { player.gameMode.changeGameModeForPlayer(GameType.ADVENTURE) }
             player.gameMode.changeGameModeForPlayer(GameType.SURVIVAL)
+            interrupted { player.setChunkTrackingView(ChunkTrackingView.EMPTY) }
+            snap(15f)
             interrupted { disableOnBreak = true }
             check(attempts == 1 && !level.gameRules.get(rule))
             disableOnBreak = false
@@ -401,7 +424,7 @@ object RiftCheck {
             release()
             RiftTerrain.advance(level)
             check(level.getBlockState(stone).isAir) { "Rift did not cut the horizontal plane" }
-            check(level.getBlockState(landing).`is`(Blocks.STONE) && level.getBlockState(protected.east(6)).isAir)
+            check(level.getBlockState(landing).`is`(Blocks.STONE) && level.getBlockState(protected.offset(step)).isAir)
             check(level.getEntitiesOfClass(ItemEntity::class.java, AABB(stone).inflate(1.0)).isEmpty())
             check(vetoed)
             for ((pos, block) in samples) {
@@ -410,15 +433,16 @@ object RiftCheck {
             level.setBlockAndUpdate(landing, Blocks.AIR.defaultBlockState())
             clearCooldown()
             for ((pos, state) in wall) level.setBlockAndUpdate(pos, state)
+            level.setBlockAndUpdate(strip.subtract(step), Blocks.GRANITE.defaultBlockState())
             denyOverlap = true
-            checkRollback(6, strip, strip.west(6))
+            checkRollback(6, strip, strip.subtract(step))
             denyOverlap = false
+            level.setBlockAndUpdate(strip.subtract(step), Blocks.AIR.defaultBlockState())
             begin(off)
             release()
             RiftTerrain.advance(level)
-            for (x in -6..6) for (y in 0..3) {
-                val pos = strip.offset(x, y, 0)
-                val expected = wall[pos.west(6)] ?: Blocks.AIR.defaultBlockState()
+            for (pos in wall.keys + wall.keys.map { it.offset(step) }) {
+                val expected = wall[pos.subtract(step)] ?: Blocks.AIR.defaultBlockState()
                 check(level.getBlockState(pos) === expected) { "Lost, copied, or reordered wall block at $pos" }
             }
         } finally {
@@ -435,6 +459,130 @@ object RiftCheck {
             for ((pos, state) in original) level.setBlockAndUpdate(pos, state)
             level.gameRules.set(rule, originalRule, level.server)
         }
-        helper.succeed()
+    }
+
+    /** Isolated high-altitude fixtures exercise both bank movement and
+     * downward terrain cutting through the actual item release. */
+    private fun terrain(helper: GameTestHelper) {
+        val level = helper.level
+        val player = FakePlayerFactory.get(level, GameProfile(UUID.randomUUID(), "[AxiomFault]"))
+        val stack = ItemStack(BuiltInRegistries.ITEM.getValue(id("rift")))
+        val rule = RiftTerrain.enabled.get()
+        val originalRule = level.gameRules.get(rule)
+        val template = helper.absoluteVec(Vec3(.5, 145.0, .5))
+        val root = Vec3(floor(template.x / 16) * 16 + 8.5, template.y, floor(template.z / 16) * 16 + 2.5)
+        fun snap(yaw: Float, pitch: Float) {
+            player.snapTo(root, yaw, pitch)
+            player.setChunkTrackingView(ChunkTrackingView.of(player.chunkPosition(), 16))
+        }
+        fun strike(yaw: Float, pitch: Float, endYaw: Float, endPitch: Float) {
+            player.cooldowns.removeCooldown(player.cooldowns.getCooldownGroup(stack))
+            snap(yaw, pitch)
+            check(stack.use(level, player, InteractionHand.MAIN_HAND).consumesAction())
+            snap(endYaw, endPitch)
+            player.releaseUsingItem()
+            check(!player.isUsingItem && player.cooldowns.isOnCooldown(stack))
+            repeat(32) { RiftTerrain.advance(level) }
+        }
+
+        snap(15f, 0f)
+        val cp = player.chunkPosition()
+        for (x in cp.x - 2..cp.x + 2) for (z in cp.z - 2..cp.z + 3) level.getChunk(x, z)
+        val origin = BlockPos.containing(player.eyePosition)
+        val step = BlockPos(11, 6, 0)
+        val wall = buildMap {
+            for (x in -2..2) for (y in -4..5) put(origin.offset(x, y, 12),
+                if (y < 0) Blocks.GRANITE.defaultBlockState() else Blocks.BRICKS.defaultBlockState())
+            // Roof and marker intentionally do not touch the wall.
+            for (x in -3..3) put(origin.offset(x, 9, 12), Blocks.QUARTZ_BLOCK.defaultBlockState())
+            put(origin.offset(0, 12, 12), Blocks.DIAMOND_BLOCK.defaultBlockState())
+        }
+        val destinations = wall.mapKeys { (pos, _) ->
+            if (pos.y < origin.y) pos.subtract(step) else pos.offset(step)
+        }
+        val base = BlockPos.containing(root).below()
+        val bedrock = base.offset(0, -4, 12)
+        val denied = base.offset(0, -3, 16)
+        val ore = base.offset(0, -2, 20)
+        val storage = base.offset(0, -1, 24)
+        val ground = buildMap {
+            for (x in -5..5) for (z in -2..30) for (dy in 0..16)
+                put(base.offset(x, -dy, z), Blocks.STONE.defaultBlockState())
+            put(bedrock, Blocks.BEDROCK.defaultBlockState())
+            put(ore, Blocks.DIAMOND_ORE.defaultBlockState())
+            put(storage, Blocks.GOLD_BLOCK.defaultBlockState())
+        }
+        val roof = buildSet { for (z in -1..30) for (x in -4..4) add(base.offset(x, 18, z)) }
+        val groundPlane = SlipPlane(RiftPlane.between(player.eyePosition,
+            Entity.calculateViewVector(24f, 0f), Entity.calculateViewVector(-8f, 0f))!!)
+        val region = (wall.keys + destinations.keys + ground.keys + ground.keys.map { it.offset(groundPlane.step) } +
+            ground.keys.map { it.offset(groundPlane.opposite) } + roof).associateWith(level::getBlockState)
+        check(region.values.all { it.isAir }) { "Fault fixture intersects existing terrain" }
+
+        fun reset() {
+            RiftTerrain.cancel(player)
+            for ((pos, state) in region) if (level.getBlockState(pos) !== state) level.setBlockAndUpdate(pos, state)
+        }
+        var vetoed = false
+        val veto = Consumer<BreakBlockEvent> { event ->
+            if (event.player === player && event.pos == denied) {
+                vetoed = true
+                event.isCanceled = true
+            }
+        }
+        NeoForge.EVENT_BUS.addListener(BreakBlockEvent::class.java, veto)
+        try {
+            player.gameMode.changeGameModeForPlayer(GameType.SURVIVAL)
+            player.setItemInHand(InteractionHand.MAIN_HAND, stack)
+            level.gameRules.set(rule, true, level.server)
+            for ((pos, state) in wall) level.setBlockAndUpdate(pos, state)
+            strike(15f, 0f, -15f, 0f)
+            check(wall.keys.all { level.getBlockState(it).isAir }) { "Some floating wall blocks stayed behind" }
+            check(destinations.all { (pos, state) -> level.getBlockState(pos) === state }) {
+                "Floating lower/upper bank or detached roof did not arrive at its translated position"
+            }
+            reset()
+
+            for ((pos, state) in ground) level.setBlockAndUpdate(pos, state)
+            // A cave ceiling is in the vertical fan. Ground erosion must
+            // follow the local floor underneath, not the height map above it.
+            for (pos in roof) level.setBlockAndUpdate(pos, Blocks.STONE.defaultBlockState())
+            val sight = RiftSight(player)
+            var sections = 0
+            RiftFault.trace(groundPlane.cut, sight::surface) { pos, _ ->
+                check(pos.y == base.y) { "Ground fault jumped up onto the cave roof" }
+                sections++
+            }
+            check(sections > 80)
+            for (pos in roof) level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState())
+            level.gameRules.set(rule, false, level.server)
+            strike(0f, 24f, 0f, -8f)
+            check(!vetoed && ground.all { (pos, state) -> level.getBlockState(pos) === state }) {
+                "Disabled terrain rule still carved a fault"
+            }
+
+            level.gameRules.set(rule, true, level.server)
+            strike(0f, 24f, 0f, -8f)
+            check(level.getBlockState(base).`is`(Blocks.STONE)) { "Fault carved beneath the caster" }
+            check(vetoed)
+            for (stop in listOf(bedrock, denied, ore, storage)) {
+                check(level.getBlockState(stop.above()).isAir) { "Fault did not reach $stop" }
+                check(level.getBlockState(stop) === ground[stop] && level.getBlockState(stop.below()).`is`(Blocks.STONE)) {
+                    "Fault pierced a protected layer at $stop"
+                }
+            }
+            check((8..28).all { z -> level.getBlockState(base.offset(0, 0, z)).isAir }) {
+                "The vertical stroke did not produce a continuous forward trench"
+            }
+            check((5..10).any { z -> level.getBlockState(base.offset(0, -9, z)).isAir }) { "The fault was too shallow" }
+            check(level.getBlockState(base.offset(-5, 0, 20)).`is`(Blocks.STONE)) { "The fault widened beyond the cut" }
+        } finally {
+            NeoForge.EVENT_BUS.unregister(veto)
+            player.stopUsingItem()
+            reset()
+            player.cooldowns.removeCooldown(player.cooldowns.getCooldownGroup(stack))
+            player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY)
+            level.gameRules.set(rule, originalRule, level.server)
+        }
     }
 }

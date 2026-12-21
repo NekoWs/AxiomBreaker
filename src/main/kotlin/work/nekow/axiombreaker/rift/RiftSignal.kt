@@ -9,10 +9,11 @@ import net.minecraft.server.level.ServerPlayer
 import net.minecraft.world.phys.Vec3
 import net.neoforged.neoforge.network.registration.PayloadRegistrar
 
-/** Only two sight rays are synchronised. No client packet can specify a victim,
- * cut location, block or damage. The caster renders their own input locally. */
+/** Reach and physical effects are authoritative, like the two sight rays.
+ * The input packet cannot specify distance, terrain, a target or damage. */
 internal data class RiftSignal(
     val caster: Int, val phase: Phase, val eye: Vec3, val start: Vec3, val end: Vec3, val stroke: Int = 0,
+    val reach: Int = 256, val terrain: Boolean = false,
 ) : CustomPacketPayload {
     enum class Phase { DRAW, CANCEL, CUT }
     override fun type() = TYPE
@@ -23,7 +24,9 @@ internal data class RiftSignal(
             override fun decode(buf: FriendlyByteBuf): RiftSignal {
                 fun vector() = Vec3.STREAM_CODEC.decode(buf)
                 return RiftSignal(buf.readVarInt(), Phase.entries[buf.readUnsignedByte().toInt()],
-                    vector(), vector(), vector(), buf.readVarInt())
+                    vector(), vector(), vector(), buf.readVarInt(), buf.readVarInt().also {
+                        require(it in 1..RiftPlane.MAX_REACH)
+                    }, buf.readBoolean())
             }
 
             override fun encode(buf: FriendlyByteBuf, packet: RiftSignal) {
@@ -33,15 +36,14 @@ internal data class RiftSignal(
                 Vec3.STREAM_CODEC.encode(buf, packet.start)
                 Vec3.STREAM_CODEC.encode(buf, packet.end)
                 buf.writeVarInt(packet.stroke)
+                buf.writeVarInt(packet.reach)
+                buf.writeBoolean(packet.terrain)
             }
         }
 
         fun register(registry: PayloadRegistrar) {
             registry.playToClient(TYPE, codec) { packet, context ->
                 context.enqueueWork { RiftClient.receive(packet) }
-            }
-            registry.playToClient(RiftSlide.TYPE, RiftSlide.codec) { packet, context ->
-                context.enqueueWork { RiftMotion.receive(packet) }
             }
             registry.playToServer(RiftControl.TYPE, RiftControl.codec) { packet, context ->
                 context.enqueueWork { RiftStaff.control(context.player() as ServerPlayer, packet) }

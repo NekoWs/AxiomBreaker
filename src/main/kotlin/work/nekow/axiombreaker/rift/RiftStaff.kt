@@ -29,9 +29,18 @@ internal class RiftStaff(properties: Properties, private val busy: (ServerPlayer
             player.inventory.selectedSlot == slot && player.getItemInHand(hand) === stack &&
             !player.cooldowns.isOnCooldown(stack)
 
-        fun broadcast(player: ServerPlayer, phase: Phase) {
+        fun broadcast(player: ServerPlayer, phase: Phase, cut: RiftPlane? = null, terrain: Boolean = false) {
             val eye = player.eyePosition
-            val signal = RiftSignal(player.id, phase, eye, start, player.lookAngle, stroke)
+            val signal = RiftSignal(player.id, phase, eye, start, player.lookAngle, stroke,
+                cut?.reach?.toInt() ?: RiftSight.reach(player), terrain)
+            if (cut != null) {
+                for (viewer in level.players()) {
+                    if (viewer === player || eye.distanceToSqr(viewer.position()) < 128.0 * 128.0 ||
+                        (RiftSight.tracked(viewer, player.blockPosition()) && cut.hits(viewer.boundingBox.inflate(32.0))))
+                        PacketDistributor.sendToPlayer(viewer, signal)
+                }
+                return
+            }
             val exclude = if (phase == Phase.DRAW) player else null
             PacketDistributor.sendToPlayersNear(level, exclude, eye.x, eye.y, eye.z, 128.0, signal)
         }
@@ -106,15 +115,16 @@ internal class RiftStaff(properties: Properties, private val busy: (ServerPlayer
         }
         if (entity !is ServerPlayer) return false
         val grip = grips.remove(entity) ?: return false
-        val cut = RiftPlane.between(entity.eyePosition, grip.start, entity.lookAngle)
+        val cut = RiftPlane.between(entity.eyePosition, grip.start, entity.lookAngle, RiftSight.reach(entity).toDouble())
         if (cut == null || !grip.valid(entity) || busy(entity)) {
             grip.broadcast(entity, Phase.CANCEL)
             return false
         }
-        grip.broadcast(entity, Phase.CUT)
+        val terrain = RiftTerrain.available(entity, grip.level)
+        grip.broadcast(entity, Phase.CUT, cut, terrain)
         strike(entity, cut, grip)
         // Damage hooks may move the caster to another dimension or change hands.
-        if (grip.valid(entity)) RiftTerrain.slice(entity, cut, stack)
+        if (terrain && grip.valid(entity)) RiftTerrain.slice(entity, cut, stack)
         return true // Apply the shared item cooldown only for a committed stroke.
     }
 
@@ -122,11 +132,12 @@ internal class RiftStaff(properties: Properties, private val busy: (ServerPlayer
         val level = caster.level()
         val source = level.damageSources().indirectMagic(caster, caster)
         val hit = mutableSetOf<Int>()
-        val area = AABB(cut.eye, cut.eye).inflate(RiftPlane.RANGE)
+        val area = AABB(cut.eye, cut.eye).inflate(cut.reach)
         for (part in level.getEntities(caster, area) { it.isPickable }) {
             if (!grip.valid(caster)) break
             val target = Targeting.owner(part) ?: continue
-            if (!cut.hits(part.boundingBox) || !hit.add(target.id) || Stasis.held(target) ||
+            if (!cut.hits(part.boundingBox) || !RiftSight.tracked(caster, part.blockPosition()) ||
+                !hit.add(target.id) || Stasis.held(target) ||
                 !Targeting.eligible(caster, target) || target.isInvulnerableTo(level, source)) continue
             val damage = maxOf(24f, target.maxHealth * .55f)
             if (target is EnderDragon) {

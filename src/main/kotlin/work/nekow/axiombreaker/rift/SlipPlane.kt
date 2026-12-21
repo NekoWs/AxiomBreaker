@@ -1,0 +1,35 @@
+package work.nekow.axiombreaker.rift
+
+import net.minecraft.core.BlockPos
+import net.minecraft.world.phys.Vec3
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/** Split through the block layer touched by the blade. A single rounded
+ * vector keeps every wall, roof and detached piece on a bank in register. */
+internal class SlipPlane(val cut: RiftPlane) {
+    val normal = if (cut.reverseBank) cut.normal.reverse() else cut.normal
+    private val underside = -.5 * maxOf(abs(normal.x), abs(normal.y), abs(normal.z)) - 1e-6
+    val step: BlockPos
+    val opposite: BlockPos
+
+    init {
+        val along = if (cut.reverseLift) cut.along.reverse() else cut.along
+        val shift = along.scale(11.0).add(normal.scale(6.0))
+        step = BlockPos(shift.x.roundToInt(), shift.y.roundToInt(), shift.z.roundToInt())
+        opposite = BlockPos(-step.x, -step.y, -step.z)
+    }
+
+    fun stepAt(pos: BlockPos) =
+        if (Vec3.atCenterOf(pos).subtract(cut.eye).dot(normal) >= underside) step else opposite
+
+    // Extrude the fan along the normal to keep roofs over their walls.
+    fun includes(pos: BlockPos): Boolean {
+        val d = Vec3.atCenterOf(pos).subtract(cut.eye)
+        if (abs(d.dot(normal)) > 96.0) return false
+        val z = d.dot(cut.forward)
+        val x = d.dot(cut.along)
+        return z >= RiftPlane.NEAR - .004 && abs(x) <= z * RiftPlane.SPREAD + .004 &&
+            z * z + x * x <= cut.reach * cut.reach + .4
+    }
+}

@@ -18,9 +18,10 @@ import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.material.PushReaction
 import net.minecraft.world.phys.AABB
 import net.neoforged.neoforge.common.CommonHooks
+import net.neoforged.neoforge.common.Tags
 import net.neoforged.neoforge.common.util.BlockSnapshot
 import net.neoforged.neoforge.event.EventHooks
-import work.nekow.axiombreaker.rift.RiftSlide.Part
+import work.nekow.axiombreaker.rift.RiftTerrain.Part
 import work.nekow.axiombreaker.rift.RiftTerrain.Slice
 
 /** A whole row is a permutation of block states and one empty space.
@@ -36,19 +37,42 @@ internal object RiftMove {
         return level.chunkSource.getChunkNow(pos.x shr 4, pos.z shr 4)?.getBlockState(pos)
     }
 
-    fun movable(level: ServerLevel, pos: BlockPos, state: BlockState): Boolean {
+    private fun material(level: ServerLevel, pos: BlockPos, state: BlockState): Boolean {
         if (state.isAir || state.hasBlockEntity() || !state.fluidState.isEmpty || state.isSignalSource ||
-            state.block is FallingBlock || state.block is GameMasterBlock || state.block is PistonBaseBlock ||
+            state.block is GameMasterBlock || state.block is PistonBaseBlock ||
             state.block is TntBlock || state.block is CarvedPumpkinBlock || state.block is SpongeBlock ||
             state.`is`(BlockTags.PORTALS) || state.`is`(BlockTags.WITHER_IMMUNE) ||
-            state.pistonPushReaction == PushReaction.IMMOVEABLE || state.pistonPushReaction == PushReaction.POPPED ||
+            state.pistonPushReaction == PushReaction.IMMOVEABLE ||
             state.getDestroySpeed(level, pos) < 0) return false
-        return state.isCollisionShapeFullBlock(level, pos) || state.`is`(BlockTags.SLABS) || state.`is`(BlockTags.STAIRS)
+        return true
     }
+
+    fun movable(level: ServerLevel, pos: BlockPos, state: BlockState): Boolean {
+        if (!material(level, pos, state) || state.block is FallingBlock) return false
+        if (state.`is`(BlockTags.LEAVES)) return true
+        if (state.pistonPushReaction == PushReaction.POPPED) return false
+        return state.isCollisionShapeFullBlock(level, pos) || state.`is`(BlockTags.SLABS) || state.`is`(BlockTags.STAIRS) ||
+            state.`is`(BlockTags.FENCES) || state.`is`(BlockTags.WALLS) ||
+            state.`is`(Tags.BlockItems.GLASS_PANES.block()) || state.`is`(BlockTags.BARS) ||
+            state.`is`(BlockTags.CHAINS)
+    }
+
+    // Faults may remove terrain, never arbitrary movable masonry, storage
+    // blocks or ores. Structures are eligible for translation instead.
+    fun friable(level: ServerLevel, pos: BlockPos, state: BlockState) =
+        material(level, pos, state) && (state.`is`(BlockTags.BASE_STONE_OVERWORLD) ||
+            state.`is`(BlockTags.BASE_STONE_NETHER) || state.`is`(BlockTags.DIRT) ||
+            state.`is`(BlockTags.SAND) || state.`is`(Blocks.GRAVEL) || state.`is`(Blocks.CLAY) ||
+            state.`is`(Blocks.END_STONE) || state.`is`(BlockTags.TERRACOTTA) ||
+            state.`is`(BlockTags.SNOW) || state.`is`(BlockTags.NYLIUM) || state.`is`(BlockTags.SOUL_SPEED_BLOCKS) ||
+            state.`is`(Blocks.SANDSTONE) || state.`is`(Blocks.RED_SANDSTONE) || state.`is`(Blocks.CALCITE) ||
+            state.`is`(Blocks.DRIPSTONE_BLOCK) || state.`is`(Blocks.DIRT_PATH) || state.`is`(Blocks.GRASS_BLOCK) ||
+            (state.canBeReplaced() && state.getDestroySpeed(level, pos) == 0f))
 
     private fun allowed(level: ServerLevel, job: Slice, pos: BlockPos, staged: Boolean = false): Boolean {
         val player = job.caster
-        if (!level.mayInteract(player, pos) || player.blockActionRestricted(level, pos, player.gameMode.gameModeForPlayer))
+        if (!job.sight.valid(pos) || !level.mayInteract(player, pos) ||
+            player.blockActionRestricted(level, pos, player.gameMode.gameModeForPlayer))
             return false
         // Keep sensitive supports in place and require the neighbour ring to
         // be loaded for both the source and the destination.
@@ -81,10 +105,26 @@ internal object RiftMove {
 
     private class Change(val pos: BlockPos, val before: BlockState, val after: BlockState)
 
+    /** Only a pre-planned fault can consume rock. A rejected move never
+     * turns into a removal. Stop at the first changed or protected layer. */
+    fun fracture(level: ServerLevel, job: Slice, part: Part, charge: (Int) -> Unit): Boolean {
+        if (level.captureBlockSnapshots || level.restoringBlockSnapshots || !job.valid(level)) return false
+        val player = job.caster
+        val pos = part.pos
+        val state = part.state
+        if (ready(level, pos) !== state || !friable(level, pos, state) ||
+            !allowed(level, job, pos) || occupied(level, pos, placing = false) ||
+            !state.canEntityDestroy(level, pos, player) ||
+            CommonHooks.fireBlockBreak(level, player.gameMode.gameModeForPlayer, player, pos, state).isCanceled ||
+            !job.valid(level) || ready(level, pos) !== state || !allowed(level, job, pos)) return false
+        return apply(level, job, listOf(Change(pos, state, air)), Direction.DOWN, charge) != 0
+    }
+
     fun commit(level: ServerLevel, job: Slice, row: List<Part>, charge: (Int) -> Unit): Int {
         if (level.captureBlockSnapshots || level.restoringBlockSnapshots || !job.valid(level)) return 0
         val player = job.caster
-        val target = row.first().pos.offset(job.plane.step)
+        val step = job.plane.stepAt(row.first().pos)
+        val target = row.first().pos.offset(step)
         val empty = ready(level, target) ?: return 0
         if (!empty.isAir || !allowed(level, job, target) || occupied(level, target)) return 0
         val changes = ArrayList<Change>()
@@ -110,11 +150,15 @@ internal object RiftMove {
         if (!job.valid(level) || ready(level, target) !== empty || occupied(level, target) ||
             row.any { ready(level, it.pos) !== it.state } || changes.any { !allowed(level, job, it.pos) }) return 0
 
+        val against = Direction.getApproximateNearest(step.x.toDouble(), step.y.toDouble(), step.z.toDouble())
+        return apply(level, job, changes, against, charge)
+    }
+
+    private fun apply(level: ServerLevel, job: Slice, changes: List<Change>, against: Direction, charge: (Int) -> Unit): Int {
+        val player = job.caster
         // NeoForge's place event reads the *current* block. Stage only the
         // changed cells without running placement, neighbour or loot callbacks.
         // Keep our snapshots private, independent of any outer item-use capture.
-        val against = Direction.getApproximateNearest(job.plane.step.x.toDouble(),
-            job.plane.step.y.toDouble(), job.plane.step.z.toDouble())
         val snapshots = ArrayList<BlockSnapshot>(changes.size)
         var applied = 0
         var accepted = false

@@ -26,12 +26,11 @@ import work.nekow.particledrawing.api.procedural.*
 import work.nekow.particledrawing.math.ResourceId
 import kotlin.math.exp
 import kotlin.math.sin
-import kotlin.math.sqrt
 
 @EventBusSubscriber(modid = "axiombreaker", value = [Dist.CLIENT])
 internal object RiftClient {
     private val effect = ResourceId("axiombreaker", "rift")
-    private val limits = ProceduralLimits(layers = 5, points = 6000, vertices = 76000, triangles = 22000)
+    private val limits = ProceduralLimits(layers = 6, points = 6000, vertices = 76000, triangles = 22000)
     private val grips = mutableMapOf<Int, Drawing>()
     private var contact: ProceduralPlayback? = null
     private var contactStroke = 0
@@ -42,7 +41,7 @@ internal object RiftClient {
     private var recoil: Recoil? = null
 
     /** Render-only motion. A successive stroke takes over instead of summing
-     * impulses or rotating the server's aim. The second beat is the landing. */
+     * impulses or rotating the server's aim. Only the cut imparts a kick. */
     private class Recoil(cut: RiftPlane) {
         val time = Util.getMillis()
         val side = cut.along.dot(cut.forward.cross(Vec3(0.0, 1.0, 0.0)).normalize())
@@ -59,8 +58,7 @@ internal object RiftClient {
         val t = kick.age
         val power = kick.power * mc.options.screenEffectScale().get() * mc.options.damageTiltStrength().get()
         val snap = sin(22 * t) * exp(-6.3 * t)
-        val land = maxOf(.0, t - .73)
-        val tremor = sin(41 * t) * exp(-4.3 * t) + sin(32 * land) * exp(-7 * land)
+        val tremor = sin(41 * t) * exp(-5.4 * t)
         event.yaw += (power * kick.side * (1.27 * snap + .18 * tremor)).toFloat()
         event.pitch += (power * ((-.84 - kick.up) * snap - .52 * tremor)).toFloat()
         event.roll += (power * kick.side * (1.4 * snap + .34 * tremor)).toFloat()
@@ -149,11 +147,10 @@ internal object RiftClient {
         }
     }
 
-    private fun sound(event: SoundEvent, at: Vec3, volume: Float, pitch: Float = 1f, delay: Int = 0) {
+    private fun sound(event: SoundEvent, at: Vec3, volume: Float, pitch: Float = 1f) {
         val s = SimpleSoundInstance(event, SoundSource.PLAYERS, volume, pitch,
             SoundInstance.createUnseededRandom(), at.x, at.y, at.z)
-        val manager = Minecraft.getInstance().soundManager
-        if (delay > 0) manager.playDelayed(s, delay) else manager.play(s)
+        Minecraft.getInstance().soundManager.play(s)
     }
 
     private fun play(eye: Vec3, duration: Int, draw: ProceduralFrameDraw): ProceduralPlayback? {
@@ -199,17 +196,11 @@ internal object RiftClient {
         contact = play(cut.eye, 5) { frame -> RiftArt.contact(frame, cut) }
     }
 
-    fun rumble(packet: RiftSlide) {
-        val volume = (.3 + .6 * sqrt((packet.parts.size / 450.0).coerceAtMost(1.0))).toFloat()
-        val point = packet.parts[packet.parts.size / 2].pos
-        sound(Voices.slide.get(), Vec3.atCenterOf(point), volume, delay = 3)
-    }
-
-    private fun strike(cut: RiftPlane, local: Boolean) {
+    private fun strike(cut: RiftPlane, local: Boolean, terrain: Boolean) {
         val mc = Minecraft.getInstance()
         val level = mc.level ?: return
         if (local && mc.cameraEntity === mc.player) recoil = Recoil(cut)
-        val debris = RiftDebris(level, cut)
+        val debris = RiftDebris(level, cut, terrain)
         // One ink beat per burst. Time it in real milliseconds from the first
         // rendered frame, so a stalled tick never holds a high-contrast image.
         var impact = local && !mc.options.hideLightningFlash().get() && mc.options.screenEffectScale().get() > 0
@@ -236,7 +227,7 @@ internal object RiftClient {
             }
         }
         sound(Voices.cleave.get(), cut.eye.add(cut.forward.scale(4.0)), 1f)
-        sound(Voices.aftershock.get(), cut.eye.add(cut.offset(6.0, .0, 30.0)), .78f, delay = 12)
+        if (terrain) sound(Voices.aftershock.get(), cut.eye.add(cut.forward.scale(22.0)), .58f)
     }
 
     fun receive(signal: RiftSignal) {
@@ -255,7 +246,8 @@ internal object RiftClient {
         when (signal.phase) {
             RiftSignal.Phase.DRAW -> draw(level.getEntity(signal.caster) as? Player ?: return, signal.start)
             RiftSignal.Phase.CANCEL -> Unit
-            RiftSignal.Phase.CUT -> RiftPlane.between(signal.eye, signal.start, signal.end)?.let { strike(it, player.id == signal.caster) }
+            RiftSignal.Phase.CUT -> RiftPlane.between(signal.eye, signal.start, signal.end, signal.reach.toDouble())
+                ?.let { strike(it, player.id == signal.caster, signal.terrain) }
         }
     }
 
@@ -301,7 +293,7 @@ internal object RiftClient {
     @JvmStatic @SubscribeEvent
     fun tick(event: ClientTickEvent.Post) {
         val mc = Minecraft.getInstance()
-        if (mc.level == null || (recoil?.age ?: .0) > 1.46) recoil = null
+        if (mc.level == null || (recoil?.age ?: .0) > .9) recoil = null
         if (grips.isEmpty()) return
         for ((id, grip) in grips.toMap()) {
             val player = grip.player

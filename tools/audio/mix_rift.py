@@ -124,14 +124,14 @@ def main():
     if seam > reference:
         raise ValueError("Tension loop discontinuity")
 
-    # Stress all cues without distance attenuation, including a moving hand
+    # Stress the live mix without distance attenuation, including a moving hand
     # and a pluck just before each slash. The held loop stops on release.
     for hold in (.05, .10, .25):
         combo = bus(4.1)
         for number in range(6):
             for name, delay, gain in (("pin", -hold, .94), ("tension", -hold, .63),
                                       ("snap", -.05, .70), ("cleave", 0., 1.),
-                                      ("slide", .15, .90), ("echo", .60, .78)):
+                                      ("echo", 0., .58)):
                 start = frames((number + 1) * .30 + delay)
                 cue = rendered[name]
                 if name == "tension":

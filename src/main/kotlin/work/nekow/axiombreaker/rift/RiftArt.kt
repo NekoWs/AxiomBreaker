@@ -15,6 +15,8 @@ internal fun noise(i: Int): Double {
     return ((n xor (n ushr 16)) ushr 8).toDouble() / 16777216
 }
 
+internal fun advance(u: Double) = 1 - (1 - u.coerceIn(.0, 1.0)).pow(1.8)
+
 internal fun ink(color: Int, strength: Double = 1.0) =
     (color and 0xffffff) or ((strength.coerceIn(.0, 1.0) * 255).roundToInt() shl 24)
 
@@ -70,17 +72,20 @@ internal class RiftArt(
             }
             optics()
         }
-        if (held || t < 31) stage.layer("filaments", alpha, ProceduralPriority.OUTLINE) { c ->
+        if (held || t < 18) stage.layer("filaments", alpha, ProceduralPriority.OUTLINE) { c ->
             wires(c)
-            if (held) knots(c) else eject(c)
+            if (held) knots(c) else if (debris?.terrain == true) eject(c)
             if (concurrent <= 2 || !held) cracks(c)
         }
         if (life > .0) stage.layer("halation", glow, ProceduralPriority.DETAIL) { c ->
             light(c)
             if (!held) wake(c)
-            debris?.sparks(c, t, count(100, 46, 16) / 100.0)
+            if (debris?.terrain == true) debris.sparks(c, t, count(100, 46, 16) / 100.0)
         }
-        if (debris != null) {
+        if (debris?.terrain == true) {
+            stage.layer("incisions", solid, ProceduralPriority.OUTLINE) { c ->
+                debris.scars(c, t, count(100, 52, 23) / 100.0)
+            }
             stage.layer("chips", solid, ProceduralPriority.DETAIL) { c ->
                 debris.render(c, t, count(100, 50, 18) / 100.0)
             }
@@ -130,44 +135,48 @@ internal class RiftArt(
     // Two fronts trace the server's actual fan in world space. Keep the
     // space between them open, including for a spectator inside the cut.
     private fun wake(c: ProceduralCanvas) {
-        val span = RiftPlane.SPREAD
-        val fade = 1 - ease((t - 7) / 9)
+        val limit = atan(RiftPlane.SPREAD)
+        val fade = 1 - ease((t - 12) / 10)
         if (fade <= .0) return
-        fun at(x: Double, r: Double, h: Double = .0): Point {
-            val z = r / sqrt(1 + x * x)
-            return cut.offset(x * z, h, z).effectVec()
-        }
+        fun at(x: Double, r: Double, h: Double = .0): Point =
+            cut.offset(sin(x) * r, h, cos(x) * r).effectVec()
+
         for (wave in 0..1) {
-            val u = (t - wave * 2.2) / 7.2
+            val u = (t - wave * 2.8) / 13.0
             if (u !in .0..1.0) continue
-            val r = 6.0 + (RiftPlane.RANGE - 6.0) * (1 - (1 - u).pow(1.6))
-            val power = (1 - ease((u - .63) / .37)) * if (wave == 0) 1.0 else .43
+            val r = RiftPlane.NEAR + (cut.reach - RiftPlane.NEAR) * advance(u)
+            val power = (1 - ease((u - .75) / .25)) * if (wave == 0) 1.0 else .35
             val tint = if (wave == 0) GOLD else ICE
-            var prev = at(-span, r)
-            var tail = at(-span, r - 2.0)
+            // World-space dimensions grow with depth so the moving edge
+            // remains legible even several hundred blocks from the eye.
+            val width = .065 + r * .0025
+            val tailLength = 1.0 + r * .036
+            var prev = at(-limit, r)
+            var tail = at(-limit, max(RiftPlane.NEAR, r - tailLength))
             for (i in 1..steps) {
-                val x = (2.0 * i / steps - 1) * span
+                val x = (2.0 * i / steps - 1) * limit
                 val lead = at(x, r)
-                val back = at(x, r - 1.0 - noise(i) * 2.1)
-                val intensity = power * (1 - ease((abs(x) / span - .79) / .21))
-                val bright = ink(tint, .29 * intensity)
+                val back = at(x, max(RiftPlane.NEAR, r - tailLength * (.65 + .65 * noise(i))))
+                val intensity = power * (1 - ease((abs(x) / limit - .84) / .16))
+                val bright = ink(tint, .23 * intensity)
                 val clear = ink(tint, .0)
                 c.quad(prev, lead, back, tail, bright, bright, clear, clear)
-                c.line(prev, lead, .14, ink(tint, .48 * intensity))
-                c.line(prev, lead, .055, ink(CREAM, intensity))
+                c.line(prev, lead, width * 2.8, ink(tint, .25 * intensity))
+                c.line(prev, lead, width, ink(CREAM, .8 * intensity))
                 prev = lead
                 tail = back
             }
         }
         for (i in 1..count(345, 100, 44)) {
-            val x = (noise(i * 29) * 2 - 1) * span
-            val age = (t - noise(i * 87) * 5) / (4 + 9 * noise(i + 53))
+            val x = (noise(i * 29) * 2 - 1) * limit
+            val age = (t - noise(i * 87) * 5) / (7 + 11 * noise(i + 53))
             if (age !in .0..1.0) continue
-            val r = 7 + (RiftPlane.RANGE - 7) * (1 - (1 - age).pow(2))
-            val h = (noise(59 + i) - .5) * (1 + 4 * age)
+            val r = RiftPlane.NEAR + (cut.reach - RiftPlane.NEAR) * advance(age)
+            val h = (noise(59 + i) - .5) * (1 + 4 * age + .01 * r)
             val tint = if (i % 5 == 0) ICE else GOLD
-            c.line(at(x, r, h), at(x, r - (1 + noise(i) * 4) * (1 - age), h),
-                .018 + .054 * noise(i * 17), ink(tint, (1 - age) * fade), .0, ink(tint, .0))
+            val tail = max(RiftPlane.NEAR, r - (1 + noise(i) * 4 + .025 * r) * (1 - age))
+            c.line(at(x, r, h), at(x, tail, h),
+                (.018 + .054 * noise(i * 17)) * (1 + r * .012), ink(tint, (1 - age) * fade), .0, ink(tint, .0))
         }
     }
 
@@ -270,7 +279,7 @@ internal class RiftArt(
             val side = if (i % 2 == 0) 1 else -1
             val time = t - noise(i + 90) * 4.1
             if (time < .0) continue
-            val age = time / (7.0 + 19 * noise(i + 181))
+            val age = time / (5.0 + 8 * noise(i + 181))
             if (age >= 1) continue
             val x = (noise(i * 41) * 2 - 1) * 1.65
             val z = 2.4 + 18 * noise(i * 23).pow(2)
@@ -278,7 +287,7 @@ internal class RiftArt(
             val speed = .091 + noise(i + 345) * .54
             val rise = .02 + .50 * noise(i + 43).pow(2)
             val u = x + speed * travel
-            val v = side * rise * travel + rim(x, side) * (1 - age) - .076 * age * age
+            val v = side * rise * travel + rim(x, side) * (1 - age)
             val tail = (.006 + .18 * noise(i * 67).pow(3)) * (1 - travel)
             val color = if (i % 7 == 0) ICE else if (i % 4 == 0) WHITE else GOLD
             val size = z * (.0027 + .0065 * noise(i + 71).pow(3)) * (1 - age)
