@@ -158,7 +158,7 @@ internal object RiftProjection {
                 }
                 val section = patch ?: continue
                 val before = section.chunk.getBlockState(pos)
-                if (before.hasBlockEntity()) continue
+                if (sourceOffset != null && before.hasBlockEntity()) continue
                 val source = sourceOffset?.let { pos.offset(it) }
                 var after = if (source == null) air else level.getBlockState(source)
                 if (source != null && after.block is SnowyBlock && after.getValue(SnowyBlock.SNOWY) &&

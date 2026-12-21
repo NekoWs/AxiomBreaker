@@ -16,6 +16,9 @@ import net.minecraft.world.level.block.SpongeBlock
 import net.minecraft.world.level.block.TntBlock
 import net.minecraft.world.level.block.piston.PistonBaseBlock
 import net.minecraft.world.level.block.state.BlockState
+import net.minecraft.world.level.block.state.properties.BedPart
+import net.minecraft.world.level.block.state.properties.BlockStateProperties
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf
 import net.minecraft.world.level.material.PushReaction
 import net.minecraft.world.phys.AABB
 import net.neoforged.neoforge.common.CommonHooks
@@ -60,9 +63,6 @@ internal object RiftMove {
     fun loose(state: BlockState) = state.`is`(Blocks.SAND) || state.`is`(Blocks.RED_SAND) ||
         state.`is`(Blocks.GRAVEL)
 
-    fun waterCover(state: BlockState) = state.`is`(Blocks.WATER) || state.`is`(Blocks.SEAGRASS) ||
-        state.`is`(Blocks.TALL_SEAGRASS) || state.`is`(Blocks.KELP) || state.`is`(Blocks.KELP_PLANT)
-
     fun snowPack(state: BlockState) = state.`is`(Blocks.SNOW_BLOCK) || state.`is`(Blocks.POWDER_SNOW)
 
     // Only natural, non-interactive attachments. A door, torch or other
@@ -74,20 +74,12 @@ internal object RiftMove {
             state.`is`(Blocks.LEAF_LITTER) || state.`is`(Blocks.PINK_PETALS) ||
             state.`is`(Blocks.WILDFLOWERS) || state.`is`(BlockTags.SMALL_FLOWERS))
 
-    // Faults may remove terrain, never arbitrary movable masonry, storage
-    // blocks or ores. Structures are eligible for translation instead.
-    fun friable(level: ServerLevel, pos: BlockPos, state: BlockState) =
-        material(level, pos, state) && (state.`is`(BlockTags.BASE_STONE_OVERWORLD) ||
-            state.`is`(BlockTags.BASE_STONE_NETHER) || state.`is`(BlockTags.DIRT) ||
-            state.`is`(BlockTags.SAND) || state.`is`(Blocks.GRAVEL) || state.`is`(Blocks.CLAY) ||
-            state.`is`(Blocks.END_STONE) || state.`is`(BlockTags.TERRACOTTA) ||
-            state.`is`(BlockTags.SNOW) || state.`is`(BlockTags.ICE) ||
-            state.`is`(BlockTags.NYLIUM) || state.`is`(BlockTags.SOUL_SPEED_BLOCKS) ||
-            state.`is`(Blocks.SANDSTONE) || state.`is`(Blocks.RED_SANDSTONE) || state.`is`(Blocks.CALCITE) ||
-            state.`is`(Blocks.DRIPSTONE_BLOCK) || state.`is`(Blocks.DIRT_PATH) || state.`is`(Blocks.GRASS_BLOCK) ||
-            (state.canBeReplaced() && state.getDestroySpeed(level, pos) == 0f))
+    // Translation is deliberately conservative. Destruction follows the
+    // block's actual hardness, independent of its material or fluid state.
+    fun breakable(level: ServerLevel, pos: BlockPos, state: BlockState) =
+        !state.isAir && state.getDestroySpeed(level, pos) >= 0f
 
-    private fun allowed(level: ServerLevel, job: Slice, pos: BlockPos, staged: Boolean = false): Boolean {
+    private fun allowed(level: ServerLevel, job: Slice, pos: BlockPos, staged: Boolean = false, clearing: Boolean = false): Boolean {
         val player = job.caster
         if (!job.sight.valid(pos) || !level.mayInteract(player, pos) ||
             player.blockActionRestricted(level, pos, player.gameMode.gameModeForPlayer))
@@ -98,7 +90,7 @@ internal object RiftMove {
             val near = pos.relative(face)
             if (!level.isInsideBuildHeight(near)) continue
             val state = ready(level, near) ?: return false
-            if (state.isAir) continue
+            if (clearing || state.isAir) continue
             if (state.hasBlockEntity() || state.`is`(BlockTags.PORTALS) || state.block is TntBlock ||
                 state.block is SpongeBlock ||
                 (face == Direction.UP && (state.`is`(BlockTags.DOORS) || state.`is`(BlockTags.BEDS)))) return false
@@ -135,18 +127,57 @@ internal object RiftMove {
         ready(level, part.pos) === part.state &&
         !CommonHooks.fireBlockBreak(level, job.caster.gameMode.gameModeForPlayer, job.caster, part.pos, part.state).isCanceled
 
-    /** Remove a planned slice atomically. In particular, removing the snow
-     * first would flip SNOWY on the soil and invalidate its saved state. */
+    // Vanilla removes the other half during the first neighbour update.
+    // Give that position an opportunity to veto the break beforehand.
+    private fun partner(level: ServerLevel, part: Part): Part? {
+        val state = part.state
+        val pos = when {
+            state.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF) ->
+                if (state.getValue(BlockStateProperties.DOUBLE_BLOCK_HALF) == DoubleBlockHalf.LOWER)
+                    part.pos.above() else part.pos.below()
+            state.hasProperty(BlockStateProperties.BED_PART) && state.hasProperty(BlockStateProperties.HORIZONTAL_FACING) -> {
+                val facing = state.getValue(BlockStateProperties.HORIZONTAL_FACING)
+                part.pos.relative(if (state.getValue(BlockStateProperties.BED_PART) == BedPart.FOOT) facing else facing.opposite)
+            }
+            else -> return null
+        }
+        val other = ready(level, pos) ?: return null
+        return if (other.block === state.block)
+            Part(pos, other, if (other.hasBlockEntity()) level.getBlockEntity(pos) else null) else null
+    }
+
+    /** Clear a slice only after all its break events have accepted it.
+     * A single block goes through normal removal, including container
+     * cleanup. Never put a block entity in the rollback or move buffers. */
     fun fracture(level: ServerLevel, job: Slice, part: Part, charge: (Int) -> Unit): Boolean {
         if (level.captureBlockSnapshots || level.restoringBlockSnapshots || !job.valid(level)) return false
-        if (!friable(level, part.pos, part.state) && !(part.sever && movable(level, part.pos, part.state))) return false
+        fun valid(p: Part) = ready(level, p.pos) === p.state &&
+            (!p.state.hasBlockEntity() || level.getBlockEntity(p.pos) === p.entity) &&
+            breakable(level, p.pos, p.state) &&
+            allowed(level, job, p.pos, clearing = true) && p.state.canEntityDestroy(level, p.pos, job.caster)
+        if (part.cover.isEmpty()) {
+            // Adjacent breaks can split a double chest or change a flow
+            // level. Recheck the live state against the original object.
+            val state = ready(level, part.pos) ?: return false
+            if (state.block !== part.state.block) return false
+            val live = if (state === part.state) part else Part(part.pos, state, part.entity)
+            val other = partner(level, live)
+            if (!valid(live) || other != null && !valid(other)) return false
+            if (!approve(level, job, live) || other != null && !approve(level, job, other)) return false
+            if (!job.valid(level) || !valid(live) || other != null && !valid(other)) return false
+            charge(1)
+            return level.setBlock(part.pos, air, FLAGS)
+        }
+        part.each { if (!valid(it)) return false }
+        part.each { if (!approve(level, job, it)) return false }
+        if (!job.valid(level)) return false
+        part.each { if (!valid(it)) return false }
+        // Moving snow separately would change the recorded SNOWY property.
         val changes = ArrayList<Change>(part.cost)
         part.each {
-            if (!removable(level, job, it) || occupied(level, it.pos, placing = false)) return false
+            if (it.state.hasBlockEntity()) return false
             changes.add(Change(it.pos, it.state, air))
         }
-        part.each { if (!approve(level, job, it)) return false }
-        if (!job.valid(level) || changes.any { ready(level, it.pos) !== it.before || !allowed(level, job, it.pos) }) return false
         return apply(level, job, changes, Direction.DOWN, charge) != 0
     }
 
@@ -173,7 +204,7 @@ internal object RiftMove {
             for (cap in part.cover) {
                 if (!removable(level, job, cap) || occupied(level, cap.pos, placing = false)) return 0
                 changes.add(Change(cap.pos, cap.state, air))
-                if (part.carries(cap)) {
+                if (part.carry) {
                     val to = cap.pos.offset(step)
                     val vacant = ready(level, to) ?: return 0
                     if (!vacant.isAir || !allowed(level, job, to) || occupied(level, to)) return 0

@@ -15,6 +15,7 @@ import net.minecraft.world.flag.FeatureFlagSet
 import net.minecraft.world.item.ItemStack
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.GameType
+import net.minecraft.world.level.block.entity.BlockEntity
 import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.gamerules.GameRule
 import net.minecraft.world.level.gamerules.GameRuleCategory
@@ -43,7 +44,7 @@ internal object RiftTerrain {
     private const val LIFETIME = 80L
     private var serial = 0L
 
-    class Part(val pos: BlockPos, val state: BlockState) {
+    class Part(val pos: BlockPos, val state: BlockState, val entity: BlockEntity? = null) {
         // Snow, plants and loose sediment belong to their support, even if
         // the blade passes between the two. Only the support chooses a bank.
         var cover: List<Part> = emptyList()
@@ -51,7 +52,6 @@ internal object RiftTerrain {
         var waterAtTarget: BlockState? = null
         var sever = false
         val cost get() = 1 + cover.size
-        fun carries(layer: Part) = carry && layer.state.fluidState.isEmpty
 
         inline fun each(action: (Part) -> Unit) {
             action(this)
@@ -238,7 +238,7 @@ internal object RiftTerrain {
             while (job.busy && share > 0 && writes >= 2 && job.valid(level)) {
                 // Open the entire seam before going deeper. A veto seals
                 // this column, including all of the rock underneath it.
-                if (job.faults.isNotEmpty() && (job.dig || job.rows.isEmpty())) {
+                if (job.faults.isNotEmpty() && (job.dig || job.rows.isEmpty() || job.faults.first().first().sever)) {
                     val column = job.faults.first()
                     val cost = column.first().cost
                     if (cost > budget || 2 * cost > writes) {

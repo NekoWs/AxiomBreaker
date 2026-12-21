@@ -67,7 +67,7 @@ internal class RiftPreview(val id: Long, val forward: LongArray, val backward: L
             for ((i, part) in row.withIndex()) {
                 if (i == 0 || row[i - 1].state !== RiftMove.arrival(part)) move(target.asLong())
                 for (layer in part.cover) {
-                    if (part.carries(layer)) move(layer.pos.offset(step).asLong())
+                    if (part.carry) move(layer.pos.offset(step).asLong())
                     clear(layer.pos.asLong())
                 }
                 target = part.pos
