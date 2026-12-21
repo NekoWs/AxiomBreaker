@@ -39,6 +39,14 @@ internal class RiftSight(private val caster: ServerPlayer) {
         Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x and 15, z and 15)
     private val covered = (terrain(caster.blockX, caster.blockZ) ?: feet) > feet + 1
 
+    // Outside, include the roof and upper storeys directly over a cut,
+    // even across air gaps. In caves keep the ceiling out of the cut.
+    fun cliffTop(pos: BlockPos): Int {
+        val high = top(pos.x, pos.z) ?: return pos.y
+        if (covered || high > pos.y + 64) return pos.y
+        return maxOf(pos.y, high)
+    }
+
     /** Follow the floor of a roofed space, not the top of the building
      * or mountain above it. The height map still handles open terrain. */
     fun surface(x: Int, z: Int): Int? {

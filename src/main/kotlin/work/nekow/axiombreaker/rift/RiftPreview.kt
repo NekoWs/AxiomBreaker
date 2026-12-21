@@ -122,7 +122,7 @@ internal data class RiftFinish(val id: Long) : CustomPacketPayload {
 internal class RiftReject(val id: Long, val positions: LongArray) : CustomPacketPayload {
     override fun type() = TYPE
     companion object {
-        private const val LIMIT = 2 * RiftTerrain.PER_TICK + RiftPlan.MAX_EXCAVATION
+        const val LIMIT = 2 * RiftTerrain.PER_TICK + RiftPlan.MAX_EXCAVATION
         val TYPE = CustomPacketPayload.Type<RiftReject>(Identifier.fromNamespaceAndPath("axiombreaker", "rift_reject"))
         val codec = object : StreamCodec<FriendlyByteBuf, RiftReject> {
             override fun encode(buf: FriendlyByteBuf, packet: RiftReject) {

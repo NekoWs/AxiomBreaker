@@ -40,6 +40,7 @@ import net.neoforged.neoforge.event.entity.living.LivingEntityUseItemEvent
 import net.neoforged.neoforge.event.level.BlockEvent
 import net.neoforged.neoforge.event.level.block.BreakBlockEvent
 import work.nekow.axiombreaker.rift.RiftControl
+import work.nekow.axiombreaker.rift.RiftCliff
 import work.nekow.axiombreaker.rift.RiftFault
 import work.nekow.axiombreaker.rift.RiftMove
 import work.nekow.axiombreaker.rift.RiftPlane
@@ -70,6 +71,7 @@ object RiftCheck {
                 fullProjection()
                 cast(helper)
                 terrain(helper)
+                cliff(helper)
                 helper.succeed()
             }
         })
@@ -139,6 +141,23 @@ object RiftCheck {
         check(kotlin.math.abs(Vec3.atLowerCornerOf(slip.step).dot(slip.normal) - 6.0) <= .87)
         val sloped = cells(tilted)
         check(sloped.isNotEmpty() && sloped == cells(RiftPlane.between(eye, diagonal, a, 56.0)!!))
+        fun scarp(blade: RiftPlane, terrain: (Int, Int) -> Int?): Map<BlockPos, Int> {
+            val shape = mutableMapOf<BlockPos, Int>()
+            val active = RiftCliff.trace(blade, terrain) { pos, depth ->
+                check(pos.distToCenterSqr(eye) >= 9.0 && shape.put(pos, depth) == null)
+            }
+            check(active == shape.isNotEmpty())
+            return shape
+        }
+        for (blade in listOf(horizontal, vertical))
+            check(scarp(blade) { _, _ -> 121 }.isEmpty())
+        check(scarp(tilted) { _, _ -> null }.isEmpty())
+        val hill = { x: Int, z: Int -> if (z >= 5) 126 + x / 5 else 121 }
+        val uphill = scarp(tilted, hill)
+        check(uphill.size > 160 && uphill.values.max() >= 36)
+        check(uphill == scarp(RiftPlane.between(eye, diagonal, a, 56.0)!!, hill)) {
+            "The reverse diagonal stroke selected a different hillside"
+        }
         for (pos in sloped) {
             val delta = Vec3.atCenterOf(pos).subtract(eye)
             check(tilted.contains(delta) && kotlin.math.abs(delta.dot(tilted.normal)) <= .50001)
@@ -1044,6 +1063,116 @@ object RiftCheck {
             NeoForge.EVENT_BUS.unregister(veto)
             player.stopUsingItem()
             reset()
+            player.cooldowns.removeCooldown(player.cooldowns.getCooldownGroup(stack))
+            player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY)
+            level.gameRules.set(rule, originalRule, level.server)
+        }
+    }
+
+    private fun cliff(helper: GameTestHelper) {
+        val level = helper.level
+        val player = FakePlayerFactory.get(level, GameProfile(UUID.randomUUID(), "[AxiomCliff]"))
+        val stack = ItemStack(BuiltInRegistries.ITEM.getValue(id("rift")))
+        val rule = RiftTerrain.enabled.get()
+        val originalRule = level.gameRules.get(rule)
+        val template = helper.absoluteVec(Vec3(.5, 220.0, .5))
+        val root = Vec3(floor(template.x / 16) * 16 + 8.5, template.y, floor(template.z / 16) * 16 + 2.5)
+        fun snap(yaw: Float) {
+            player.snapTo(root, yaw, 12f)
+            player.setChunkTrackingView(ChunkTrackingView.of(player.chunkPosition(), 16))
+        }
+        snap(36f)
+        val cp = player.chunkPosition()
+        for (x in cp.x - 2..cp.x + 2) for (z in cp.z - 2..cp.z + 3) level.getChunk(x, z)
+        val base = BlockPos.containing(root).below()
+        val terrain = buildMap {
+            for (x in -12..12) for (z in -2..28) {
+                val surface = if (x in 4..8 && z in 9..15) 1 else 0
+                for (y in -44..surface) put(base.offset(x, y, z),
+                    (if (y == surface) Blocks.SNOW_BLOCK else Blocks.STONE).defaultBlockState())
+            }
+            for (x in -8..-5) for (z in 11..13) {
+                put(base.offset(x, 0, z), Blocks.GRASS_BLOCK.defaultBlockState().setValue(BlockStateProperties.SNOWY, true))
+                put(base.offset(x, 1, z), Blocks.SNOW.defaultBlockState())
+            }
+            put(base.offset(9, -5, 13), Blocks.BEDROCK.defaultBlockState())
+            // A small masonry building over the expected incision.
+            for (x in -3..3) for (z in 12..16) for (y in 1..4) {
+                if (x == -3 || x == 3 || z == 12 || z == 16 || y == 4)
+                    put(base.offset(x, y, z), Blocks.BRICKS.defaultBlockState())
+            }
+        }
+        check(terrain.keys.all { level.getBlockState(it).isAir }) { "Cliff fixture intersects existing terrain" }
+        try {
+            player.gameMode.changeGameModeForPlayer(GameType.SURVIVAL)
+            player.setItemInHand(InteractionHand.MAIN_HAND, stack)
+            level.gameRules.set(rule, true, level.server)
+            for ((pos, state) in terrain) level.setBlockAndUpdate(pos, state)
+            val sight = RiftSight(player)
+            check(terrain.keys.all(sight::valid)) {
+                "Cliff fixture outside the tracked area: " + terrain.keys.first { !sight.valid(it) }.subtract(base)
+            }
+
+            val plane = RiftPlane.between(player.eyePosition,
+                Entity.calculateViewVector(12f, 36f), Entity.calculateViewVector(12f, -36f))!!
+            val plan = checkNotNull(RiftTerrain.plan(player, plane, stack))
+            val preview = checkNotNull(RiftPreview.forViewer(plan, player))
+            check(preview.forward.isEmpty() && preview.backward.isEmpty()) { "Cliff preview translated terrain" }
+            val removed = preview.air.toSet()
+            check(plan.cliff && removed.size == preview.air.size && removed.size <= RiftPlan.MAX_CLIFF)
+            check((0..4).all { base.offset(9, -it, 13).asLong() in removed } &&
+                (5..44).none { base.offset(9, -it, 13).asLong() in removed }) { "Cliff passed through bedrock" }
+            check((-8..-5).all { base.offset(it, 1, 12).asLong() in removed })
+
+            check(stack.use(level, player, InteractionHand.MAIN_HAND).consumesAction())
+            snap(-36f)
+            player.releaseUsingItem()
+            check(!player.isUsingItem && player.cooldowns.isOnCooldown(stack))
+            repeat(64) { RiftTerrain.advance(level) }
+            for ((pos, state) in terrain) {
+                val expected = if (pos.asLong() in removed) Blocks.AIR.defaultBlockState() else state
+                check(level.getBlockState(pos) === expected) { "Cliff preview disagrees with the committed cut at $pos" }
+            }
+            for (pos in preview.air) check(level.getBlockState(BlockPos.of(pos)).isAir)
+
+            var deepSections = 0
+            var minWidth = Int.MAX_VALUE
+            var peak = 0
+            for (x in -10..10) {
+                val opened = mutableListOf<Int>()
+                var deepest = 0
+                for (z in 1..27) {
+                    var depth = 0
+                    var remainingRock = false
+                    for (y in 4 downTo -44) {
+                        val pos = base.offset(x, y, z)
+                        if (pos !in terrain) continue
+                        if (level.getBlockState(pos).isAir) {
+                            check(!remainingRock) { "Cliff undercut its own roof at $pos" }
+                            if (y <= 0) depth++
+                        } else remainingRock = true
+                    }
+                    if (depth > 0) opened.add(z)
+                    deepest = maxOf(deepest, depth)
+                }
+                check(opened.size >= 8 && opened.last() - opened.first() + 1 == opened.size) {
+                    "Interrupted or narrow cliff at x=$x: $opened"
+                }
+                if (deepest >= 28) deepSections++
+                minWidth = minOf(minWidth, opened.size)
+                peak = maxOf(peak, deepest)
+            }
+            println("Rift cliff: ${removed.size} cells, minimum width $minWidth, maximum depth $peak, deep sections $deepSections/21")
+            check(deepSections >= 16) { "Only $deepSections of 21 sections reach 28 blocks deep" }
+            check(terrain.filterKeys { it.z <= base.z || it.z == base.z + 28 }
+                .all { (pos, state) -> level.getBlockState(pos) === state }) {
+                "Cliff damaged the far side or ground beneath the caster"
+            }
+        } finally {
+            RiftTerrain.cancel(player)
+            player.stopUsingItem()
+            for (pos in terrain.keys) if (!level.getBlockState(pos).isAir)
+                level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState())
             player.cooldowns.removeCooldown(player.cooldowns.getCooldownGroup(stack))
             player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY)
             level.gameRules.set(rule, originalRule, level.server)

@@ -67,6 +67,7 @@ internal object RiftTerrain {
         val previewChunks = mutableMapOf<ServerPlayer, Long2BooleanOpenHashMap>()
         val sight = RiftSight(caster)
         val faults = ArrayDeque<ArrayDeque<Part>>()
+        var cliff = false
         var dig = true
         val busy get() = rows.isNotEmpty() || faults.isNotEmpty()
         val until = caster.level().gameTime + LIFETIME
@@ -213,8 +214,15 @@ internal object RiftTerrain {
                     if (!current.containsKey(chunk)) current.put(chunk, RiftSight.tracked(viewer, block))
                     if (current.get(chunk)) positions.add(pos)
                 }
-                if (!positions.isEmpty())
-                    PacketDistributor.sendToPlayer(viewer, RiftReject(job.id, positions.toLongArray().apply { sort() }))
+                if (positions.isEmpty()) continue
+                val sorted = positions.toLongArray().apply { sort() }
+                // A cliff can revoke more than one packet of deep columns
+                // when a protection mod rejects the entire surface.
+                for (start in sorted.indices step RiftReject.LIMIT) {
+                    val batch = if (sorted.size <= RiftReject.LIMIT) sorted
+                        else sorted.copyOfRange(start, minOf(start + RiftReject.LIMIT, sorted.size))
+                    PacketDistributor.sendToPlayer(viewer, RiftReject(job.id, batch))
+                }
             }
         }
     }

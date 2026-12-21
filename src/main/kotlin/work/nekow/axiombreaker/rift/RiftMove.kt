@@ -159,6 +159,9 @@ internal object RiftMove {
             // Adjacent breaks can split a double chest or change a flow
             // level. Recheck the live state against the original object.
             val state = ready(level, part.pos) ?: return false
+            // A door or plant may already have lost both halves. An
+            // open cell must not leave a column of rock below a cliff.
+            if (job.cliff && state.isAir) return true
             if (state.block !== part.state.block) return false
             val live = if (state === part.state) part else Part(part.pos, state, part.entity)
             val other = partner(level, live)

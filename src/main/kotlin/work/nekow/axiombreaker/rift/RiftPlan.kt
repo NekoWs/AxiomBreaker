@@ -43,6 +43,10 @@ internal class RiftPlan(private val level: ServerLevel, private val job: Slice) 
         Part(pos, state, if (state.hasBlockEntity()) level.getBlockEntity(pos) else null)
 
     fun collect() {
+        // A ground strike owns its entire footprint. Growing movable
+        // banks afterwards would shear the soil sideways under the surface.
+        job.cliff = RiftCliff.trace(cut, sight::surface, ::cliff)
+        if (job.cliff) return
         RiftFault.trace(cut, sight::surface, ::fault)
         RiftTerrain.visit(cut, maxOf(level.minY, floor - 24), level.maxY, ::seed)
         var index = 0
@@ -87,6 +91,31 @@ internal class RiftPlan(private val level: ServerLevel, private val job: Slice) 
         return layers ?: emptyList()
     }
 
+    // Keep the snow and its support in one change so neighbour updates
+    // cannot invalidate the saved SNOWY state halfway through a column.
+    private fun append(column: ArrayDeque<Part>, pos: BlockPos, state: BlockState) {
+        val part = removal(pos, state)
+        if (state.block is SnowyBlock && column.lastOrNull()?.state?.`is`(BlockTags.SNOW) == true &&
+            column.last().pos.y == pos.y + 1) part.cover = listOf(column.removeLast())
+        column.add(part)
+    }
+
+    private fun cliff(surface: BlockPos, depth: Int) {
+        if (excavated >= MAX_CLIFF) return
+        val top = sight.cliffTop(surface)
+        val bottom = maxOf(level.minY, surface.y - depth + 1)
+        val column = ArrayDeque<Part>()
+        for (y in top downTo bottom) {
+            val pos = BlockPos(surface.x, y, surface.z)
+            val state = read(pos) ?: break
+            if (state.isAir) continue
+            if (!RiftMove.breakable(level, pos, state)) break
+            append(column, pos, state)
+            if (++excavated == MAX_CLIFF) break
+        }
+        if (column.isNotEmpty()) job.faults.add(column)
+    }
+
     private fun fault(surface: BlockPos, depth: Int) {
         if (excavated >= MAX_EXCAVATION) return
         // Thin raised floors move with buildings. A sheet at ground
@@ -111,11 +140,7 @@ internal class RiftPlan(private val level: ServerLevel, private val job: Slice) 
             // independent edit, including the water above a veto or bedrock.
             if (!state.fluidState.isEmpty && liquid < MAX_COVER) liquid++
             else if (pos.y <= surface.y) solid++
-            val part = removal(pos, state)
-            if (state.block is SnowyBlock && column.lastOrNull()?.state?.`is`(BlockTags.SNOW) == true) {
-                part.cover = listOf(column.removeLast())
-            }
-            column.add(part)
+            append(column, pos, state)
             excavated++
             pos = pos.below()
         }
@@ -291,5 +316,8 @@ internal class RiftPlan(private val level: ServerLevel, private val job: Slice) 
         private const val MAX_COVER = 32
         const val MAX_BLOCKS = 98_304
         const val MAX_EXCAVATION = 32_768
+        // No move rows in a cliff cast. Stay inside the existing preview
+        // capacity and the 80-tick write allowance shared by four casts.
+        const val MAX_CLIFF = 61_440
     }
 }
