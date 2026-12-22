@@ -349,14 +349,21 @@ internal class GraspArt(frame: ProceduralFrame, origin: Vec3) : GraspBrush(frame
                 GlassOptics.grasp(23, at, Vec3.ZERO, Vec3.ZERO, tick, collapse,
                     effects * active * if (ready) .19 else .12 + .76 * f)
             if (disc > .0) GlassOptics.grasp(35, at, Vec3.ZERO, Vec3.ZERO, tick, radius,
-                effects * disc * (.58 + .42 * active), field.orbitPhase)
+                effects * disc * (.88 + .12 * active), field.orbitPhase * .25)
             billboard(14, at, core / .30, time, f, effects)
         }
         frame.layer("conversion", glow, ProceduralPriority.OUTLINE) { c ->
             val w = max(.036 + .064 * power, camera.distanceTo(at) * .00135) * (1 + .56 * collapse)
-            GraspOrbit.trails(field.id, crowded) { head, tail, a, b ->
-                c.stroke(head, tail, w * 4.1 * a, 0x77b7ff, .46 * a, w * 4.1 * b, .46 * b)
-                c.stroke(head, tail, w * a, WHITE, .96 * a, w * b, .96 * b)
+            GraspOrbit.trails(field.id, crowded, { point, size, light ->
+                val scale = max(.15 * size, camera.distanceTo(point) * .0018)
+                c.star(point, scale, 0x9ad7ff, light, 1.8)
+            }) { head, tail, a, b ->
+                c.stroke(head, tail, w * 3.2 * a, 0x83bbff, .27 * a, w * 3.2 * b, .27 * b)
+                // Fade the tip in brightness before it becomes a broken
+                // chain of subpixel pinpricks on the way into the star.
+                val width = max(w, camera.distanceTo(head) * .0019)
+                c.stroke(head, tail, width * (.62 + .38 * a), WHITE, .83 * a,
+                    width * (.62 + .38 * b), .83 * b)
             }
             // Loose dust winds into the throat from both sides of the tilted
             // stream. The largest arcs are actual block tracks, not particles.

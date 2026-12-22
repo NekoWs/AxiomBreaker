@@ -99,7 +99,8 @@ internal object GraspOrbit {
             ease(dt / 3) * (1 - sink.pow(5)))
     }
 
-    fun trails(id: Long, sparse: Boolean, visit: (Vec3, Vec3, Double, Double) -> Unit) {
+    fun trails(id: Long, sparse: Boolean, glint: (Vec3, Double, Double) -> Unit,
+               visit: (Vec3, Vec3, Double, Double) -> Unit) {
         val orbit = orbits[id] ?: return
         val tick = orbit.elapsed()
         if (tick >= 60) return
@@ -112,6 +113,15 @@ internal object GraspOrbit {
             val piece = orbit.pieces[i]
             var head = sample(orbit, piece, tick, drift) ?: continue
             val brightness = head.light
+            // Scatter light off the star-facing edge only while a shard
+            // crosses the dense midplane. Inclined orbits cross it twice.
+            val inward = orbit.focus.subtract(head.center)
+            val crossing = 1 - ease(abs(inward.dot(plane)) / (.34 + .022 * orbit.radius))
+            val flare = brightness * crossing * ease((piece.phase - .43) / .37)
+            if (flare > .03) {
+                val edge = head.center.add(inward.normalize().scale(head.size * .65))
+                glint(edge, head.size, flare)
+            }
             for (j in 1..taper.lastIndex) {
                 val tail = sample(orbit, piece, tick - .39 * j * active, drift - .39 * j * speed) ?: break
                 visit(head.center, tail.center, brightness * taper[j - 1], brightness * taper[j])

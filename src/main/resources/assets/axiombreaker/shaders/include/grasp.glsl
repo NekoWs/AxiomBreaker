@@ -48,7 +48,12 @@ vec4 graspCore(vec2 q, vec2 uv, vec2 size, float time, float charge) {
     float ripple = sin(a * 5.0 + time * .22 + sin(a * 9.0 - time * .11));
     vec2 ray = n + vec2(-n.y, n.x) * (.07 + .062 * ripple);
     vec2 offset = -ray * size.y / size * bend * (.046 + .016 * sin(d * 21.0));
-    vec3 col = dispersed(uv, offset);
+    // Keep the lens displacement, but limit the spectral separation of
+    // nearby shards to a fine fringe even at the strongest part of the bend.
+    vec2 split = offset * min(.12, max(1.35,size.y*.0018)/max(1.,length(offset*size)));
+    vec3 col = through(uv, offset);
+    vec3 spectrum = vec3(through(uv,offset-split).r, col.g, through(uv,offset+split).b);
+    col = mix(col,spectrum,.74);
     float caustic = exp(-95.0 * abs(d - .087 - .008 * ripple));
     float fringe = exp(-55.0 * abs(d - .18 + .017 * ripple));
     col *= 1.0 - .52 * exp(-27.0 * abs(d - .13));
@@ -215,6 +220,15 @@ vec4 graspLight(vec2 uv, vec2 size, bool blast, bool star) {
         col += vec3(.55,.79,1.) * rim * .62 * exp(-.092*t);
     }
     if (star) {
+        // The spinning block meshes are already in scene depth. Catch
+        // the light on the planes facing the star, not on their dark sides.
+        if (dist < 1.45*span && sky < .5) {
+            float scatter = nearGlow * (1.-smoothstep(1.,1.45,dist/span));
+            vec3 halfRay = toSource/max(.01,dist) - normalize(worldRay);
+            float spec = max(.0,dot(normal,halfRay)/max(.001,length(halfRay)));
+            float rim = pow(1.-clamp(abs(dot(normal,normalize(worldRay))),.0,1.),3.);
+            col += vec3(.58,.82,1.)*scatter*diffuse*(.88 + 2.3*rim + 2.8*pow(spec,28.));
+        }
         // A high core behind thin vanilla clouds needs a halo wider than
         // its depth-tested disc. Opaque foreground terrain still occludes it.
         float sizeOnScreen = max(.001,.5*pane.z*t/max(pane.w,.05));

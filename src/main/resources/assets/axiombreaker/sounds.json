@@ -27,6 +27,10 @@
     "subtitle": "subtitles.axiombreaker.grasp_charge",
     "sounds": [{ "name": "axiombreaker:grasp_charge", "attenuation_distance": 384, "preload": true }]
   },
+  "grasp_idle": {
+    "subtitle": "subtitles.axiombreaker.grasp_idle",
+    "sounds": [{ "name": "axiombreaker:grasp_idle", "attenuation_distance": 384, "preload": true }]
+  },
   "grasp_ready": {
     "subtitle": "subtitles.axiombreaker.grasp_ready",
     "sounds": [{ "name": "axiombreaker:grasp_ready", "attenuation_distance": 384, "preload": true }]

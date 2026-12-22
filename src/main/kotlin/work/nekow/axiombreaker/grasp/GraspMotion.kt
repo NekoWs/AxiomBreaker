@@ -2,6 +2,8 @@ package work.nekow.axiombreaker.grasp
 
 import work.nekow.axiombreaker.ease
 import kotlin.math.min
+import kotlin.math.PI
+import kotlin.math.sin
 
 /** One clock for the light and one angular offset shared by the fragments,
  * their trails and the shader. Neither advances the paid conversion. */
@@ -21,6 +23,13 @@ internal class GraspMotion(val born: Long, active: Boolean) {
     }
 
     fun weight(now: Long) = from + (to - from) * ease((now - changed) / if (to > from) 260.0 else 350.0)
+
+    // Weight is shared with the camera. Equal power keeps two unrelated
+    // loops from dipping in the middle, even on a rapid reversal.
+    inline fun mix(now: Long, apply: (charge: Double, hum: Double) -> Unit) {
+        val w = weight(now)
+        apply(sin(.5 * PI * w), sin(.5 * PI * (1 - w)))
+    }
 
     fun transition(active: Boolean, now: Long) {
         val target = if (active) 1.0 else .0

@@ -88,21 +88,40 @@ object GraspCheck {
 
     private fun orbit() {
         val motion = GraspMotion(0L, true)
+        fun audio(now: Long, active: Boolean? = null) {
+            motion.mix(now) { charge, hum ->
+                check(kotlin.math.abs(charge * charge + hum * hum - 1.0) < 1e-9)
+                when (active) {
+                    true -> check(charge == 1.0 && hum == .0)
+                    false -> check(charge == .0 && hum == 1.0)
+                    null -> check(charge > .0 && hum > .0)
+                }
+            }
+        }
+        audio(0, true)
         check(motion.relativeDrift(4, motion.drift(200)) == .0)
         motion.transition(false, 500)
+        audio(500, true)
+        audio(675)
         check(motion.weight(500) == 1.0 && motion.weight(675) == .5)
         val midway = motion.drift(675)
         check(midway > .0)
         // Reverse during the camera ease, then pause again before it finishes.
         motion.transition(true, 675)
+        audio(675)
         check(motion.weight(675) == .5 && motion.drift(675) == midway)
         val focus = motion.weight(805)
         check(focus == .75)
         motion.transition(false, 805)
+        audio(805)
+        audio(5000, false)
         check(motion.weight(805) == focus && motion.weight(1155) == .0)
         val coast = motion.drift(5000)
         check(coast > motion.drift(4000) && motion.relativeDrift(4, coast) == coast)
         motion.transition(true, 5000)
+        audio(5000, false)
+        audio(5130)
+        audio(5260, true)
         check(motion.drift(5000) == coast && motion.weight(5000) == .0)
         check(motion.weight(5260) == 1.0 && motion.speed(5260) == .0)
         val stopped = motion.drift(5260)

@@ -77,6 +77,7 @@ internal object Voices {
     val graspSever = cue("grasp_sever", 384f)
     val graspLand = cue("grasp_land", 256f)
     val graspCharge = cue("grasp_charge", 384f)
+    val graspIdle = cue("grasp_idle", 384f)
     val graspFire = cue("grasp_fire", 384f)
     val graspBlast = cue("grasp_blast", 384f)
 }

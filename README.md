@@ -35,7 +35,7 @@ Minecraft Java 26.3 · NeoForge 26.3.0.101 · ParticleDrawing 1.0.37-ALPHA · Ko
 1. **切开地形**　从斜前方瞄准地形、水面或熔岩。默认选区为 32 × 32 × 32 格。没有标记时，潜行并滚动滚轮可切换 9、17、32 格边长。按住使用键，四条切线沿选区划开。
 2. **抬升与安放**　抬高准心，地块先震动，底面出土后加速，到顶骤停。抬升灵敏度由起手位置、地块近远边和视野角度共同决定。近处要多抬一些，远处只需小幅抬头，顶边会尽量留在视野内。最高可拔起 128 格。压回起点松手可取消，横向转身不会换选区。松手安放后，浮岛是真实方块，可站立、挖掘和建造。切走法杖后棱边仍会发光。
 3. **选择转化量**　有标记时，潜行并滚动滚轮可选单格、25%、50%、75% 或全部，比例按剩余方块计算。新浮岛默认全部转化。花草等依附物优先于支撑方块转化，门和高草的上下两格一起结算。松开潜行键再开始蓄能。
-4. **凝成星核**　再次按住使用键，方块成团瓦解，带原材质的碎块向外甩开，沿两条倾斜的轨道加速旋转，最后被白核吸收。星闪前松手会暂停，已转化的方块永久消耗，剩余方块留在原位。松手后镜头逐渐拉回，星核持续明暗起伏，已脱离的碎块保持环绕和自转。星核和进度随世界保存，暂停期间锁定本次转化量。再按住时镜头平滑推近，碎块从当前角度继续向内收拢。累计蓄能 62 刻（约 3.1 秒）后，星芒贯穿屏幕，操作提示变为「松手投掷」。
+4. **凝成星核**　再次按住使用键，方块成团瓦解，带原材质的碎块向外甩开，沿两条倾斜的轨道加速旋转，最后被白核吸收。星闪前松手会暂停，已转化的方块永久消耗，剩余方块留在原位。松手后镜头逐渐拉回，蓄力声淡入星核的低鸣。星核持续明暗起伏，已脱离的碎块在流动的光丝间环绕和自转。星核和进度随世界保存，暂停期间锁定本次转化量。再按住时镜头平滑推近，低鸣渐变回蓄力声，碎块从当前角度继续向内收拢。累计蓄能 62 刻（约 3.1 秒）后，星芒贯穿屏幕，操作提示变为「松手投掷」。
 5. **松手投掷**　星闪后保持按住，星核与预计落点之间会出现一道光线。准心处的亮弧指示命中，瞄向空处时变为四个光点。松手后法杖前刺，落点光环收拢，白核收缩约 0.1 秒，随即高速射出，最远 192 格。轨道留下马赫环和折射尾迹。命中瞬间，周围的地形暗成剪影，一道白光横贯画面。落点被一片球形星空包裹，星光向中心坍缩。命中约 0.7 秒后，银蓝色光幕从中心展开，冲击波扭曲远景，光芒散去后露出不规则弹坑。部分转化留下的方块仍有碰撞和标记，可再次转化。
 6. **解除标记**　潜行使用会丢弃暂存的星核，已消耗的物质不会恢复。其余方块留在原位，水和熔岩恢复流动，沙子和沙砾恢复重力。
 
@@ -168,9 +168,9 @@ Gradle 默认直接加载同级工程的 `../ParticleDrawing/build/libs/particle
 - `./gradlew.bat -I gradle/verifySpell.gradle runGameTestServer` 验证真实物品交互、冷却、控制、音效和伤害时序。掌界覆盖视野与距离、重叠搬移、沙砾悬停、水体冻结和解绑、部分转化、重复暂停和存档续放、纯能量状态、单格伤害、投掷时钟、弹坑与余热数据往返。错界覆盖斩面、取消、地形开关、地下多方向贯穿、冰雪与流体、视距变化、破坏保护和逐格预览。
 - 设置环境变量 `AXIOM_GRASP_DENSE=1` 再跑 GameTest，可实测实心 32³ 地块抬高 128 格、存档往返、全量转化和分批开坑。改用 `AXIOM_GRASP_DENSE=water` 可测上方有 12 层水和一层含水台阶的相同体积。常规测试使用相同尺寸和高度的稀疏地块。额外设置 `AXIOM_GRASP_CRATER=1` 可校验最大爆径下的实心地层开坑、边缘形状及事后补建。
 - `./gradlew.bat build` 输出正式模组至 `build/libs/`。
-- `python -B tools/audio/mix_grasp_v3.py` 重混掌界，`python tools/audio/mix_rift.py` 重混错界，`python tools/audio/mix_starfire_abyss.py` 重混焚星逆卷和深渊凝视，`python tools/audio/mix_tianlu.py` 重混归于无名和九重琉璃。六门法术均使用本地 Stable Audio 3 Medium 分轨。依赖、分轨和试听路径见[音效制作说明](tools/audio/README.md)。
+- `python -B tools/audio/mix_grasp_v3.py` 重混掌界主要音效，`python -B tools/audio/mix_grasp_idle.py` 重混星核低鸣，`python tools/audio/mix_rift.py` 重混错界，`python tools/audio/mix_starfire_abyss.py` 重混焚星逆卷和深渊凝视，`python tools/audio/mix_tianlu.py` 重混归于无名和九重琉璃。六门法术均使用本地 Stable Audio 3 Medium 分轨。依赖、分轨和试听路径见[音效制作说明](tools/audio/README.md)。
 
-掌界的输入、结算和绘制位于 `grasp/`。`GraspPull.kt` 计算准心到高度的映射。`GraspStaff.kt` 处理安放、暂停、续按和发射。`GraspData.kt` 保存真实方块标记与已付出的转化量。`LiftRenderer.kt` 在稳定瞄准大选区两刻后，分帧准备方块模型和切口。施法时逐格核对位置、顺序和方块状态，完全相符才会复用。跳过预览直接施法时，客户端按实际选区生成模型。真实区块上传后撤去预览。`GraspOrbit.kt` 和 `GraspMotion.kt` 控制碎片公转、自转和暂停后的惯性。`GraspGuide.kt` 按 `GraspStrike.kt` 的瞄准结果绘制弹道与落点。`SpellClouds.kt` 让光效透过原版云层，保留地形遮挡。`GraspArt.kt`、`GraspBlast.kt` 与 `GraspNova.kt` 使用 ParticleDrawing 绘制切面、星芒、弹道和上升的光尘。`shaders/include/grasp.glsl` 与 `grasp_magic.glsl` 使用世界颜色与深度处理折射、星闪、球罩和地形照明。`grasp_nova.glsl` 沿视线采样体积光和贴地薄雾，利用场景深度保留前景轮廓。
+掌界的输入、结算和绘制位于 `grasp/`。`GraspPull.kt` 计算准心到高度的映射。`GraspStaff.kt` 处理安放、暂停、续按和发射。`GraspData.kt` 保存真实方块标记与已付出的转化量。`LiftRenderer.kt` 在稳定瞄准大选区两刻后，分帧准备方块模型和切口。施法时逐格核对位置、顺序和方块状态，完全相符才会复用。跳过预览直接施法时，客户端按实际选区生成模型。真实区块上传后撤去预览。`GraspOrbit.kt` 和 `GraspMotion.kt` 控制碎片公转、自转和暂停后的惯性。`GraspResonance.kt` 跟随同一条镜头曲线，在蓄力与悬停循环之间等功率交叉淡化。`grasp_orbit.glsl` 在五个倾角和转速不同的轨道层上绘制细丝，侧视时补充体积散射。`GraspGuide.kt` 按 `GraspStrike.kt` 的瞄准结果绘制弹道与落点。`SpellClouds.kt` 让光效透过原版云层，保留地形遮挡。`GraspArt.kt`、`GraspBlast.kt` 与 `GraspNova.kt` 使用 ParticleDrawing 绘制切面、星芒、弹道和上升的光尘。`shaders/include/grasp.glsl` 与 `grasp_magic.glsl` 使用世界颜色与深度处理折射、星闪、球罩和地形照明。`grasp_nova.glsl` 沿视线采样体积光和贴地薄雾，利用场景深度保留前景轮廓。
 
 错界的输入、服务端结算和客户端绘制位于 `rift/`。`RiftPlane.kt` 确定扇形切面，`RiftSight.kt` 限定可用区块，`RiftPlan.kt` 计算各区块内与刀面相交的方块，`RiftTerrain.kt` 分批调度，`RiftBreak.kt` 复核权限和破坏事件。`RiftPreview.kt` 随出刀消息发送玩家已加载范围内的切口坐标。`RiftProjection.kt` 把变化写入地形渲染用的方块副本，实际世界仍由原版区块更新同步。`RiftArt.kt` 和 `RiftDebris.kt` 负责 ParticleDrawing 的金线、裂口、碎片和尘雾。`GlassOptics.kt` 与九重琉璃共用颜色和深度副本以及 `core/prism` 着色器。
 

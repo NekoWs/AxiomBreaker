@@ -200,53 +200,7 @@ vec4 graspVolume(vec3 light, float transmittance) {
     return vec4(light / opacity, pane.y*opacity);
 }
 
-// Intersect the same tilted plane as the captured blocks in GraspOrbit.
-// A shallow participating layer, sheared by orbital speed, remains legible
-// edge-on. Rays stop on block meshes and on unconverted terrain.
-vec4 graspOrbit(vec2 uv, float t, float radius) {
-    vec3 n = normalize(vec3(.33,.89,-.32));
-    vec3 x = normalize(vec3(.89,-.33,.0));
-    mat3 basis = transpose(mat3(x, cross(n,x), n));
-    float sink = smoothstep(43.,60.,t);
-    float scale = radius * (1. - .88 * sink);
-    vec3 org = -basis * emitter / scale;
-    vec3 ray = basis * worldRay / scale;
-    vec2 hit = graspBounds(org, ray, vec3(1.26,1.26,.34), graspDepth(uv));
-    if (hit.x >= hit.y) discard;
-    float steps = clamp((hit.y-hit.x) * length(ray)*21., 18., 32.);
-    float dt = (hit.y-hit.x)/steps;
-    float ds = dt * length(ray);
-    float jitter = .38 + .24 * graspDither();
-    vec3 p = org + ray * (hit.x + dt * jitter);
-    float tr = 1.;
-    vec3 light = vec3(.0);
-    float spin = t * (.12 + .0019 * t) + sink * 1.9 + material.x;
-    vec2 rot = vec2(cos(spin),sin(spin));
-    for (int i=0;i<32;++i,p+=ray*dt) {
-        if (float(i)+jitter>=steps || tr<.04) break;
-        float r = length(p.xy);
-        if (r>1.16) continue;
-        vec2 uvw = vec2(dot(p.xy,rot),dot(p.xy,vec2(-rot.y,rot.x)));
-        vec2 cloud = graspGas(vec3(uvw*3.6, r * 8. + t*.028));
-        vec2 thread = graspGas(vec3(uvw*6., r*37. + cloud.y*2.9 - t*.26));
-        float warp = .084 * (cloud.x-.5) + .086 * uvw.x * uvw.y;
-        float h = abs(p.z - warp - .016*(thread.x-.5));
-        float shape = (1.-smoothstep(.75,1.16,r)) * smoothstep(.04,.35,r);
-        float filaments = smoothstep(.36,.83,thread.y*.57 + cloud.x*.54);
-        float veil = exp(-h*14.) * (.07 + .67 * filaments);
-        float line = exp(-h*34.) * filaments * (1. + 2.5*thread.x);
-        float a = 1.-exp(-shape*ds*(veil*3.4+line*12.)*(1.+1.7*sink));
-        vec3 dye = mix(vec3(.19,.49,1.),vec3(.86,.96,1.),min(1.,.72*line+.57*sink));
-        light += tr * a * (dye + vec3(.30,.24,.16)*line);
-        tr *= 1.-a;
-    }
-    vec3 mid = org + ray * ((hit.x+hit.y)*.5);
-    float dark = (1.-smoothstep(.31,1.2,length(mid)))*.76;
-    float opacity = 1.-tr*(1.-dark);
-    if (opacity < .003) discard;
-    vec3 sky = texture(SceneColor,uv).rgb*vec3(.19,.26,.45);
-    return vec4((light + sky*tr*dark)/opacity,pane.y*opacity);
-}
+#include <axiombreaker:grasp_orbit.glsl>
 
 #include <axiombreaker:grasp_nova.glsl>
 

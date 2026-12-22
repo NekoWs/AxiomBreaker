@@ -9,9 +9,10 @@ python tools/audio/mix_starfire_abyss.py
 python tools/audio/mix_tianlu.py
 python tools/audio/mix_rift.py
 python -B tools/audio/mix_grasp_v3.py
+python -B tools/audio/mix_grasp_idle.py
 ```
 
-脚本将 34 段直达声写入 `src/main/resources/assets/axiombreaker/sounds/`，38 段左右声部写入其下的 `vault/`，均为 48 kHz 单声道 Ogg Vorbis。模组运行时无需模型或混音工具。下表列出四门固定时序法术的试听文件。错界与掌界的声音随玩家动作触发。
+脚本将 36 段直达声写入 `src/main/resources/assets/axiombreaker/sounds/`，38 段左右声部写入其下的 `vault/`，均为 48 kHz 单声道 Ogg Vorbis。模组运行时无需模型或混音工具。下表列出四门固定时序法术的试听文件。错界与掌界的声音随玩家动作触发。
 
 | 法术 | 立体声试听 | 时长 | 主声触发刻 |
 | --- | --- | ---: | --- |
@@ -97,12 +98,24 @@ ffmpeg -i grasp_blast_core_00001.flac -map_metadata 0 -af "pan=mono|c0=0.44*c0+0
 | grasp_ceiling | 0.80 秒 | 撞上空间屏障时的脆裂截停 |
 | grasp_land | 1.50 秒 | 地块落定的结实冲击和冰蓝碎晶清音 |
 | grasp_charge | 2.00 秒（循环） | 转化时持续的低频空间共鸣与气流 |
+| grasp_idle | 4.00 秒（循环） | 暂停转化时从星核发出的低鸣 |
 | grasp_ready | 0.86 秒 | 满蓄时短促宽频的白光绽放 |
 | grasp_fire | 3.00 秒 | 能量球高速发射、切开空气的余音 |
 | grasp_sonic | 0.70 秒 | 命中时音爆、空气吸入及内爆前收束 |
 | grasp_blast | 7.40 秒 | 瞬间深层声压和持续扩散的能量与空间回声 |
 
 两个 `vault/grasp_blast_*` 反射声位于爆心两侧各 78 格，使用不同延时、原声素材与频带，时长均为 7.40 秒。爆炸混音保留完整主声的峰值，并将反射适度衰减，为各事件叠加留出余量。
+
+### 掌界星核悬停
+
+暂停转化时，蓄力声用 350 毫秒过渡到星核低鸣，续按时用 260 毫秒过渡回蓄力声。两个循环共用镜头的缓动曲线，按等功率交叉淡化。在本机 Stable Audio 3 Medium 生成的四条 8 秒候选中，选用持续稳定的 `stable-audio/grasp_idle_field.flac`（86122602）及较柔和的 `stable-audio/grasp_idle_glow.flac`（86122604）。两条素材保留完整 ComfyUI 工作流。混音将稳定声场按四分之一和二分之一速度播放生成约 63 Hz 与 126 Hz 的低音层，并混入少量星核共鸣纹理，以余弦重叠制作循环。成品为 48 kHz 单声道，RMS 约 −30 dBFS。
+
+通过本地 ComfyUI 8193 端口可重现四条备选素材，生成时将它们保存至独立目录。重复生成后可将选定的两条素材放入 `stable-audio/` 再混音。
+
+```powershell
+python -B tools/audio/generate_grasp_idle.py --output <ComfyUI音频输出目录> --destination <备选素材目录>
+python -B tools/audio/mix_grasp_idle.py
+```
 
 ## 空间与方位
 

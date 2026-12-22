@@ -92,8 +92,8 @@ internal object GraspClient {
             SoundInstance.createUnseededRandom(), at.x, at.y, at.z))
     }
 
-    private class Tone(val field: Field) : AbstractTickableSoundInstance(
-        if (field.charging) Voices.graspCharge.get() else Voices.graspLift.get(),
+    private class LiftTone(val field: Field) : AbstractTickableSoundInstance(
+        Voices.graspLift.get(),
         SoundSource.PLAYERS, SoundInstance.createUnseededRandom()
     ) {
         init {
@@ -102,14 +102,13 @@ internal object GraspClient {
         }
 
         private fun update() {
-            val pos = if (field.charging) field.core else field.center.add(.0, field.height, .0)
+            val pos = field.center.add(.0, field.height, .0)
             x = pos.x
             y = pos.y
             z = pos.z
-            val fraction = if (field.charging) field.fraction else min(1.0, field.height / field.clearance)
+            val fraction = min(1.0, field.height / field.clearance)
             pitch = (.77 + fraction * .68).toFloat()
-            volume = (if (field.charging) (.41 + .52 * fraction) * (1 - .96 * ease((fraction - .82) / .18))
-                else .33 + .46 * fraction + .16 * field.speed).toFloat()
+            volume = (.33 + .46 * fraction + .16 * field.speed).toFloat()
         }
 
         override fun tick() {
@@ -180,12 +179,16 @@ internal object GraspClient {
         val cutAge get() = age(cutAt)
         val tremorAge get() = age(tremorAt)
         val ceilingAge get() = age(ceilingAt)
-        private val continued = (charging || paused) && previous?.motion != null && previous.core == signal.focus
+        private fun continues(next: GraspSignal?) = motion != null && next != null &&
+            (next.phase == Phase.CHARGE || next.phase == Phase.PAUSED) && core == next.focus
+        private val continued = previous?.continues(signal) == true
         private val motion: GraspMotion? = when {
             continued -> previous?.motion?.also { it.transition(charging, cutAt) }
             charging || paused -> GraspMotion(cutAt, charging)
             else -> null
         }
+        private val resonance: GraspResonance? = if (continued) previous?.resonance
+            else motion?.let { GraspResonance(signal.focus, it) }
         private val previousPose = if (continued) previous?.visualTicks else null
         private var heldPose: Double? = null
         val activity get() = motion?.weight(Util.getMillis()) ?: .0
@@ -205,7 +208,7 @@ internal object GraspClient {
         private var expire = 0L
         private var restored = false
         private var destination = longArrayOf()
-        private var tone: Tone? = null
+        private var tone: LiftTone? = null
         private var scene: ProceduralPlayback? = null
         private var previousCount = -1
         private var lastHint = -1
@@ -288,8 +291,8 @@ internal object GraspClient {
         }
 
         fun start() {
-            if (lifting || charging) {
-                tone = Tone(this).also { mc.soundManager.play(it) }
+            if (lifting) {
+                tone = LiftTone(this).also { mc.soundManager.play(it) }
             }
             if (charging || paused) {
                 val shards = if (signal.shards.isEmpty() && !paused && signal.spent == 0)
@@ -383,6 +386,7 @@ internal object GraspClient {
                 }
                 previousCount = previewCount
             }
+            resonance?.update(fraction)
             updateHint()
             if (scene?.active != true) scene = play(center, Grasp.HOLD) {
                 detectSeparation(requested)
@@ -391,6 +395,7 @@ internal object GraspClient {
         }
 
         fun stop(next: GraspSignal?) {
+            if (!continues(next)) resonance?.end()
             if (charging || paused) GraspOrbit.hide(id)
             scene?.stop()
             tone?.let { mc.soundManager.stop(it) }
