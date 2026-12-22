@@ -127,6 +127,27 @@ object GraspCheck {
                 check(timing.age(timing.visualTicks + 7.5) == shot.duration + 7.5)
                 check(timing.tickAt(shot.flight) in receipt + 3 until timing.tickAt(shot.duration))
             }
+            // Skip the first whole tick of contact as a slow frame would.
+            // The impact is still presented once, including across a pause.
+            val regular = shot.timing(shot.startedAt - 1)
+            val flash = GraspExposure(regular)
+            val hit = shot.flight.toDouble()
+            val burst = shot.duration.toDouble()
+            check(flash.age(hit - .1, hit - .1).isInfinite())
+            check(flash.age(hit + 1.5, hit + 1.5) == .0)
+            repeat(2) { check(flash.age(hit + 1.75, hit + 1.75) == .25) }
+            check(flash.age(burst - .5, burst - .5).isInfinite())
+            check(flash.age(burst + 1.0, burst + 1.0) == .0)
+            check(flash.age(burst + 4.5, burst + 4.5).isInfinite())
+            val late = shot.timing(shot.startedAt + shot.duration)
+            val merged = GraspExposure(late)
+            check(regular.separateContact && !late.separateContact)
+            for (remaining in 3..shot.duration) {
+                val clock = shot.timing(shot.startedAt + shot.duration - remaining - 1)
+                check(clock.visualTicks == remaining && clock.separateContact == (remaining >= 8))
+            }
+            check(merged.age(2.25, hit).isInfinite())
+            check(merged.age(3.0, late.age(3.0)) == .0)
             // Several sections, including negative coordinates, sparse
             // words, full slices, and one protected cell in the middle.
             val area = BlockPos.betweenClosed(BlockPos(-1, -1, -1), BlockPos(15, 15, 15)).map { it.immutable() }

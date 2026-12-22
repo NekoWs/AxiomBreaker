@@ -1,7 +1,6 @@
 package work.nekow.axiombreaker.grasp
 
 import com.mojang.math.Axis
-import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.client.renderer.rendertype.RenderTypes
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer
@@ -16,25 +15,32 @@ import net.neoforged.bus.api.SubscribeEvent
 import net.neoforged.fml.common.EventBusSubscriber
 import net.neoforged.neoforge.client.event.ExtractLevelRenderStateEvent
 import net.neoforged.neoforge.client.event.SubmitCustomGeometryEvent
+import work.nekow.axiombreaker.ease
 import kotlin.math.*
 import kotlin.random.Random
 
-/** Visible pieces of the material follow independently tilted spiral paths
- * into the white core. Geometry comes from the actual selected block states. */
+/** The moving block meshes and PD ribbons sample the same paths. No trail
+ * history is stored, so releasing and resuming preserves the whole arc. */
 @EventBusSubscriber(modid = "axiombreaker", value = [Dist.CLIENT])
 internal object GraspOrbit {
     private val key = ContextKey<List<Frame>>(Identifier.fromNamespaceAndPath("axiombreaker", "grasp_orbit"))
 
     private class Piece(val pos: BlockPos, val state: BlockState, val begin: Int,
-                        val radial: Vec3, val tangent: Vec3, val distance: Double,
+                        val offset: Vec3, val radial: Vec3, val tangent: Vec3, val normal: Vec3,
                         val phase: Double, val spin: Float, val route: Double) {
         var mesh: List<LiftRenderer.Mesh>? = null
     }
-    private class Orbit(val level: ClientLevel, val focus: Vec3, val target: Int,
+    private class Orbit(val level: ClientLevel, val focus: Vec3, val radius: Double,
                         val pieces: List<Piece>, val elapsed: () -> Double)
-    private class Sample(val center: Vec3, val size: Double, val turn: Float, val age: Double)
+    private class Sample(val center: Vec3, val size: Double, val turn: Float, val light: Double)
     private class Frame(val pose: Sample, val phase: Double, val mesh: List<LiftRenderer.Mesh>)
     private val orbits = linkedMapOf<Long, Orbit>()
+
+    // Main plane and outer radius also define the refractive stream in graspOrbit.
+    private val plane = Vec3(.33, .89, -.32).normalize()
+    private val polar = Vec3(-.53, .34, .78).normalize()
+    private val taper = DoubleArray(10) { ((9 - it) / 9.0).pow(1.6) }
+    fun radius(power: Double) = 2.0 + 38.0 * power.pow(1.7)
 
     fun show(id: Long, level: ClientLevel, shards: List<GraspShard>, focus: Vec3,
              target: Int, elapsed: () -> Double) {
@@ -48,18 +54,18 @@ internal object GraspOrbit {
             val (pos, state) = shard
             if (state.isAir) continue
             val offset = Vec3.atCenterOf(pos).subtract(focus)
-            val radial = if (offset.lengthSqr() > .01) offset.normalize() else Vec3(0.0, 1.0, 0.0)
-            val axis = Vec3(random.nextDouble(-1.0, 1.0), random.nextDouble(-1.0, 1.0), random.nextDouble(-1.0, 1.0))
-            val cross = radial.cross(axis)
-            val tangent = if (cross.lengthSqr() > .001) cross.normalize()
-                else radial.cross(if (abs(radial.y) > .9) Vec3(1.0, 0.0, 0.0) else Vec3(0.0, 1.0, 0.0)).normalize()
+            val normal = if (i % 9 == 7) polar else plane
+            val projected = offset.subtract(normal.scale(normal.dot(offset)))
+            val radial = if (projected.lengthSqr() > .001) projected.normalize()
+                else normal.cross(Vec3(1.0, .0, .0)).normalize()
+            val tangent = normal.cross(radial)
             var begin = 0
             while (begin < Grasp.DRAW && Grasp.converted(begin, target, target) <= index) begin++
-            pieces += Piece(pos, state, begin, radial, tangent, offset.length(), random.nextDouble(),
-                random.nextDouble(2.0, 8.0).toFloat(), random.nextDouble(.85, 1.65))
+            pieces += Piece(pos, state, begin, offset, radial, tangent, normal, random.nextDouble(),
+                random.nextDouble(4.0, 13.0).toFloat(), random.nextDouble(.78, 1.23))
         }
         orbits.entries.removeIf { it.value.level !== level }
-        orbits[id] = Orbit(level, focus, target, pieces, elapsed)
+        orbits[id] = Orbit(level, focus, radius(Grasp.power(target)), pieces, elapsed)
     }
 
     fun hide(id: Long) { orbits.remove(id) }
@@ -67,30 +73,37 @@ internal object GraspOrbit {
 
     private fun sample(orbit: Orbit, p: Piece, tick: Double): Sample? {
         if (tick < p.begin || tick >= 60.0) return null
-        // Later pieces still travel for several ticks after the last cells
-        // detach. Early fragments circulate a few times while others join.
-        val span = 60.0 - p.begin
-        val age = ((tick - p.begin) / span).coerceIn(0.0, 1.0)
-        val core = Grasp.coreRadius(orbit.target, (tick / Grasp.DRAW).coerceIn(0.0, 1.0))
-        val approach = 1.0 - (1.0 - (age * 2.5).coerceAtMost(1.0)).pow(3)
-        val shell = core + (1.2 + p.phase * 2.0) * p.route
-        val radius = (p.distance * (1.0 - approach) + shell * approach) *
-            (1.0 - ((age - .56) / .44).coerceIn(0.0, 1.0).pow(2))
-        val angle = (age * 3.9 + age.pow(2.5) * 5.8) * p.route
-        val center = orbit.focus.add(p.radial.scale(cos(angle) * radius)).add(p.tangent.scale(sin(angle) * radius))
-        val size = (1.0 - age.pow(1.7)).coerceAtLeast(.0) * (1.0 - .24 * sin(age * PI))
-        return Sample(center, size, ((tick - p.begin) * p.spin + p.phase * 360).toFloat(), age)
+        val dt = tick - p.begin
+        val join = ease(dt / (7.0 + 4.0 * p.phase))
+        val sink = ease((tick - 40 - 6 * p.phase) / (20 - 6 * p.phase))
+        val angle = (dt * (.13 + dt * .0025) + 1.94 * sink) * p.route
+        val r = orbit.radius * (.62 + .39 * p.phase) * (1 - sink)
+        val height = r * (.048 * sin(angle * 2 + p.phase * 8) + (p.route - 1) * .29)
+        val path = p.radial.scale(cos(angle) * r).add(p.tangent.scale(sin(angle) * r))
+            .add(p.normal.scale(height))
+        // Throw the block outward along its original offset before capturing it
+        // into the plane. Joining on the same side prevents cuts through the core.
+        val initial = p.offset.scale(1 + .24 * sin(PI * join))
+        val center = orbit.focus.add(initial.lerp(path, join))
+        val size = (1 + .12 * sin(PI * join) - .22 * join) * (1 - sink * sink)
+        return Sample(center, size, (dt * p.spin * (1 + sink)).toFloat(),
+            ease(dt / 3) * (1 - sink.pow(5)))
     }
 
-    /** Sparse trajectory samples for the PD trails, separate from the
-     * textured mesh submissions. The callback receives remaining visibility. */
-    fun trails(id: Long, visit: (Vec3, Double) -> Unit) {
+    fun trails(id: Long, sparse: Boolean, visit: (Vec3, Vec3, Double, Double) -> Unit) {
         val orbit = orbits[id] ?: return
         val tick = orbit.elapsed()
-        val stride = (orbit.pieces.size / 64).coerceAtLeast(1)
-        for (i in orbit.pieces.indices step stride) {
-            val s = sample(orbit, orbit.pieces[i], tick) ?: continue
-            visit(s.center, 1.0 - s.age)
+        if (tick >= 60) return
+        val stride = (orbit.pieces.size + 95) / 96 * if (sparse) 2 else 1
+        for (i in orbit.pieces.indices step stride.coerceAtLeast(1)) {
+            val piece = orbit.pieces[i]
+            var head = sample(orbit, piece, tick) ?: continue
+            val brightness = head.light
+            for (j in 1..taper.lastIndex) {
+                val tail = sample(orbit, piece, tick - .39 * j) ?: break
+                visit(head.center, tail.center, brightness * taper[j - 1], brightness * taper[j])
+                head = tail
+            }
         }
     }
 
@@ -121,7 +134,7 @@ internal object GraspOrbit {
             try {
                 poses.translate(s.center.x - camera.x, s.center.y - camera.y, s.center.z - camera.z)
                 poses.rotateDegrees(Axis.YP, s.turn)
-                poses.rotateDegrees(Axis.XP, (s.turn * .73 + frame.phase * 100).toFloat())
+                poses.rotateDegrees(Axis.XP, (s.turn * (.53 + frame.phase * .4)).toFloat())
                 poses.rotateDegrees(Axis.ZP, (s.turn * .41).toFloat())
                 val scale = s.size.toFloat()
                 poses.scale(scale, scale, scale)

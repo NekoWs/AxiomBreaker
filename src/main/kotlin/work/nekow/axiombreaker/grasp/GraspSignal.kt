@@ -182,6 +182,10 @@ internal data class GraspShot(
 
 /** Shared client visual and audio cues use one corrected flight clock. */
 internal class GraspShotTiming(val receivedAt: Long, val duration: Int, val visualTicks: Int) {
+    // A very late shot may leave less than a quarter second between
+    // contact and release. Merge both the impact sound and exposure.
+    val separateContact get() = visualTicks >= 8
+
     fun age(elapsed: Double): Double = when {
         elapsed <= 2.0 -> elapsed
         elapsed >= visualTicks -> duration + elapsed - visualTicks
@@ -193,6 +197,27 @@ internal class GraspShotTiming(val receivedAt: Long, val duration: Int, val visu
         authored >= duration -> visualTicks + (authored - duration).toDouble()
         else -> 2.0 + (authored - 2.0) * (visualTicks - 2.0) / (duration - 2.0)
     }).toLong()
+}
+
+/** Start a short exposure on the first *presented* frame of each event.
+ * A compressed flight can skip contact entirely. Never replay that flash
+ * over the nova, or hold back the actual excavation to wait for a frame. */
+internal class GraspExposure(private val timing: GraspShotTiming) {
+    private var contact = Double.NaN
+    private var release = Double.NaN
+
+    fun age(elapsed: Double, authored: Double): Double {
+        val delta = authored - timing.duration
+        if (delta >= .0) {
+            if (delta >= 4.0) return Double.POSITIVE_INFINITY
+            if (release.isNaN()) release = elapsed
+            return elapsed - release
+        }
+        if (delta < -Grasp.IMPLODE || delta >= 4.0 - Grasp.IMPLODE || !timing.separateContact)
+            return Double.POSITIVE_INFINITY
+        if (contact.isNaN()) contact = elapsed
+        return elapsed - contact
+    }
 }
 
 /** Vanilla owns button edges and duration. A matching pause request fences

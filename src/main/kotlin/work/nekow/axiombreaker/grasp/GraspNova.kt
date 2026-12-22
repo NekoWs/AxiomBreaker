@@ -1,5 +1,6 @@
 package work.nekow.axiombreaker.grasp
 
+import net.minecraft.client.Minecraft
 import net.minecraft.world.phys.Vec3
 import work.nekow.axiombreaker.ease
 import work.nekow.axiombreaker.glass.GlassOptics
@@ -7,128 +8,155 @@ import work.nekow.axiombreaker.rift.noise
 import work.nekow.particledrawing.api.procedural.*
 import kotlin.math.*
 
-/** Dust, ejecta and radiance share an origin but propagate at different
- * speeds. Only the incandescent interior follows the excavation radius. */
+/** A silent point opens into an oblique sheet of light. The front outruns
+ * the radiating volume, leaving a weightless, slowly rising residue. */
 internal class GraspNova(frame: ProceduralFrame, private val at: Vec3, private val power: Double,
                          private val radius: Double, private val age: Double, private val effects: Double,
                          private val light: Double, private val impact: Boolean) : GraspBrush(frame, at) {
-    fun draw(flash: Boolean) {
-        if (age < 3.8 && flash)
-            GlassOptics.grasp(30, at, Vec3.ZERO, Vec3.ZERO, age / 3.8, power,
-                effects * (1 - ease((age - .92) / 2.88)))
+    private val surge = 1 - exp(-.49 * age)
+    private val focus = at.add(.0, radius * (.08 + .21 * surge), .0)
+    // Recover exposure faster when the observer is standing inside the
+    // volume. The pressure front and excavation still travel at full scale.
+    private val recovery = (1 - ease((camera.distanceTo(at) / radius - .59) / 1.18)) * ease((age - 2) / 6)
+    private val normal = Vec3(-.28, 1.0, .16).normalize()
+    private val axis = normal.cross(Z).normalize()
+    private val across = normal.cross(axis)
+
+    fun draw(flashAge: Double) {
+        if (flashAge < 3.3)
+            GlassOptics.grasp(30, at, Vec3.ZERO, Vec3.ZERO, flashAge / 3.3, power,
+                effects * (1 - ease((flashAge - .56) / 2.74)))
         if (age < 49.0)
             GlassOptics.grasp(19, at, Vec3.ZERO, Vec3.ZERO, age, power,
-                effects * (.50 + .50 * light) * (1 - ease((age - 29) / 20)))
-        if (age < 57.0)
-            GlassOptics.grasp(16, at, Vec3.ZERO, Vec3.ZERO, age, radius,
-                effects * (.64 + .36 * light) * (1 - ease((age - 30) / 26)))
-        if (impact && age in 1.0..52.0) {
-            val dust = ease((age - 1) / 4) * (1 - ease((age - 10) / 42))
-            GlassOptics.grasp(31, at, Vec3.ZERO, Vec3.ZERO, age, radius, effects * dust)
+                effects * (.50 + .50 * light) * (1 - ease((age - 29) / 20)) * (1 - .54 * recovery))
+        if (age < 24.0)
+            GlassOptics.grasp(36, focus, Vec3.ZERO, Vec3.ZERO, age, radius,
+                effects * (1 - ease((age - 7.0) / 17)))
+        if (age < 48.0)
+            GlassOptics.grasp(16, focus, Vec3.ZERO, Vec3.ZERO, age, radius,
+                effects * (.62 + .38 * light) * (1 - ease((age - 18) / 30)) * (1 - .41 * recovery))
+        if (impact && age in 1.0..39.0) {
+            val mist = ease((age - 1) / 4) * (1 - ease((age - 8) / 31))
+            GlassOptics.grasp(31, at, Vec3.ZERO, Vec3.ZERO, age, radius, effects * mist * .62)
         }
-        // Keep a luminous fallback when refraction or screen effects are off.
-        if (age < 19) frame.layer("radiance", glow, ProceduralPriority.OUTLINE) { radiance(it) }
-        if (age < 94) {
-            if (impact) frame.layer("cinders", alpha, ProceduralPriority.DETAIL) { cinders(it) }
-            frame.layer("ejecta", glow, ProceduralPriority.DETAIL) { ejecta(it) }
+        if (age < 24) {
+            if (effects > .0) streamers()
+            if (light == 1.0) GlassOptics.grasp(37, focus, Vec3.ZERO, Vec3.ZERO, age, radius,
+                effects * (1 - ease((age - 3) / 21)) * (1 - .56 * recovery))
+            frame.layer("radiance", glow, ProceduralPriority.OUTLINE) { radiance(it) }
+        }
+        if (age < 90) frame.layer("starlight", glow, ProceduralPriority.DETAIL) { starlight(it) }
+    }
+
+    // A small number of long, torn caustics can resolve much finer detail
+    // than a volume step. Each is anchored to the same world-space front.
+    private fun streamers() {
+        val viewer = camera.subtract(focus).normalize()
+        for (i in 0 until if (crowded) 7 else 14) {
+            val id = 2491 + i * 149
+            val seed = noise(id)
+            val u = age - 2.7 * noise(id + 1)
+            if (u <= .0) continue
+            val a = 2.399963 * i + .37
+            val rise = if (i % 4 == 0) .81 + .53 * seed else .04 + .33 * (seed - .45)
+            val d = axis.scale(cos(a)).add(across.scale(sin(a))).add(normal.scale(rise)).normalize()
+            val edge = 1 - ease((abs(viewer.dot(d)) - .55) / .32)
+            val k = ease(u / 2.4) * (1 - ease((u - 4) / (10 + 6 * seed))) * edge
+            if (k < .008) continue
+            val reach = radius * (1.77 + 1.31 * noise(id + 3)) * (1 - exp(-.38 * u))
+            val half = d.scale(reach * .5)
+            val width = d.cross(viewer).normalize().scale(reach * (.094 + .083 * seed))
+            GlassOptics.grasp(18, focus.add(half), half, width, u, seed, effects * k * (.56 + .44 * light))
         }
     }
 
     private fun radiance(c: ProceduralCanvas) {
-        val expansion = 1.0 - exp(-.65 * age)
-        val center = at.add(.0, radius * (.19 + .45 * expansion), .0)
-        val (right, up) = basis(center)
-        val hot = 1.0 - ease((age - 1.2) / 10.4)
-        val r = radius * (.22 + .89 * expansion)
-        c.disc(center, right, up, r * 1.84, 0xffbe73, .40 * hot * light, .0, 60)
-        c.disc(center, right, up, r, PEARL, .88 * hot * light, .0, 54)
-        c.disc(center, right, up, r * .55, WHITE, hot * light, .0, 48)
-    }
-
-    // A handful of cooler clumps give the faster incandescent spray a
-    // scale reference. Break them into fans of grit with ballistic arcs.
-    private fun cinders(c: ProceduralCanvas) {
-        for (i in 0 until if (crowded) 9 else 17) {
-            val id = i * 433 + 701
-            val time = (age - 1.1 - 4.7 * noise(id)) * .05
-            if (time <= .0) continue
-            val angle = i * 2.399963 + .46 * noise(id + 2)
-            val arc = .16 + 1.37 * noise(id + 3)
-            val speed = .94 + 1.48 * noise(id + 4)
-            for (j in 0..11) {
-                val key = id + 23 * j
-                val s = time - .13 * noise(key + 5)
-                if (s <= .0) continue
-                val theta = angle + .37 * (noise(key + 6) - .5)
-                val velocity = Vec3(speed * cos(theta), arc + .55 * (noise(key + 7) - .5), speed * sin(theta))
-                    .scale(radius * (.70 + .55 * noise(key + 8)))
-                val drag = 1.67 + 2.44 * noise(key + 9)
-                val u = exp(-s * drag)
-                val atHeight = radius * .12 - 4.9 * s * s
-                val head = at.add(velocity.scale(1.0 - u)).add(.0, atHeight, .0)
-                val width = radius * (.0037 + .014 * noise(key + 10).pow(4))
-                val tail = head.subtract(velocity.scale(.008 * drag * u)).add(.0, .0784 * s, .0)
-                val depth = camera.distanceTo(head)
-                val fade = ease(s * 8) * ease(depth / 13) * (1 - ease(s / (1.3 + 2.1 * noise(key + 11))))
-                c.stroke(head, tail, width, 0x251a18, .85 * fade, width * .51, fade * .38)
+        val (right, up) = basis(focus)
+        val hot = (1 - ease((age - 3) / 14)) * light * (1 - .69 * recovery)
+        val r = radius * (.12 + .88 * surge) * (1 - .40 * recovery)
+        c.disc(focus, right, up, r * 1.62, 0x70b6ff, .46 * hot, sides = 64)
+        c.disc(focus, right, up, r * .85, 0xd3edff, .90 * hot, sides = 64)
+        c.disc(focus, right, up, r * .44, WHITE, hot, sides = 48)
+        // Fan out along the same oblique plane as the shader. Real world
+        // positions maintain parallax and a luminous fallback with effects off.
+        val toEye = camera.subtract(focus).normalize()
+        // PD draws an unfiltered ribbon. Below 1.4 pixels, reduce its
+        // opacity instead of letting the tip break up into flashing dots.
+        val mc = Minecraft.getInstance()
+        val minAngle = 2.8 * tan(Math.toRadians(mc.options.fov().get() * .5)) /
+            max(1, mc.gameRenderer.mainRenderTarget().height)
+        for (i in 0 until if (crowded) 34 else 74) {
+            val id = i * 57 + 231
+            val seed = noise(id)
+            val u = age - 4.6 * noise(id + 1).pow(2)
+            if (u <= .0) continue
+            val b = TAU * noise(id + 2)
+            val d = axis.scale(cos(b)).add(across.scale(sin(b)))
+            val tangent = normal.cross(d)
+            val side = (noise(id + 3) - .47) * (.17 + .49 * seed)
+            val distance = radius * (.85 + 1.28 * seed)
+            val length = distance * (1 - exp(-u * .38))
+            val facing = abs(d.dot(toEye))
+            val k = (1 - ease((u - 1) / (7 + 9 * seed))) * light * (1 - ease((facing - .67) / .30))
+            if (k < .005) continue
+            val size = max(radius * (.0025 + .011 * noise(id + 5)), camera.distanceTo(focus) * .0016)
+            fun point(f: Double) = focus.add(d.scale(length * f))
+                .add(normal.scale(length * f * (side + .083 * f)))
+                .add(tangent.scale(length * f * f * (.074 + .13 * noise(id + 7))))
+            val back = .06 + .94 * ease(u / 19)
+            var p = point(back)
+            var width = .90 * size
+            var floor = minAngle * p.distanceTo(camera)
+            val color = if (i % 8 == 0) PEARL else WHITE
+            for (j in 1..6) {
+                val next = point(back + (1 - back) * j / 6)
+                val endWidth = size * (.90 - j * .128)
+                val endFloor = minAngle * next.distanceTo(camera)
+                val w = max(width, floor)
+                val v = max(endWidth, endFloor)
+                val halo = max(4.3 * width, floor)
+                val rim = max(4.3 * endWidth, endFloor)
+                c.stroke(p, next, halo, 0x639fff, .80 * k * width / halo, rim, .80 * k * endWidth / rim)
+                c.stroke(p, next, w, color, .70 * k * width / w, v, .70 * k * endWidth / v)
+                p = next
+                width = endWidth
+                floor = endFloor
             }
+            c.spark(p, min(size, p.distanceTo(camera) * .0035), WHITE, k)
         }
     }
 
-    /** Unsteady jets of ejecta share a launch vector with their fine sparks.
-     * Drag slows the hot fragments quickly. Gravity takes over as they cool. */
-    private fun ejecta(c: ProceduralCanvas) {
-        val count = if (crowded) 15 else 28
-        val toEye = camera.subtract(at).normalize()
-        for (i in 0 until count) {
-            val id = i * 47 + 107
+    private fun starlight(c: ProceduralCanvas) {
+        for (i in 0 until if (crowded) 240 else 680) {
+            val id = i * 433 + 701
             val seed = noise(id)
-            val seconds = (age - .73 - 4.6 * noise(id+3)) * .05
-            if (seconds < .0) continue
-            val angle = i * 2.399963 + .39 * noise(id+4)
-            val dir = Vec3(cos(angle), .0, sin(angle))
-            val lateral = dir.cross(Y)
-            val distance = radius * (.74 + 2.24 * noise(id+5))
-            val rise = radius * (.19 + 1.91 * seed * seed) * (if (impact || i % 3 != 0) 1.0 else -.87)
-            val velocity = dir.scale(distance).add(.0, rise, .0)
-            val facing = velocity.normalize().dot(toEye)
-            val clear = 1 - ease((abs(facing) - .55) / .38)
-            val birth = at.add(dir.scale(.17 * radius)).add(.0, .11 * radius, .0)
-            if (effects > .0 && seconds < 2.2 && clear > .01) {
-                val u = seconds / (1.29 + .91 * noise(id+21))
-                val fade = ease(u / .19) * (1 - ease((u - .28) / .72))
-                val length = (1 - exp(-4.4 * seconds)) * (.79+.09*seed)
-                val end = birth.add(velocity.scale(length)).add(.0, seconds * .13 * radius, .0)
-                val from = birth.add(velocity.scale(.16 * length)).add(.0, seconds * .19 * radius, .0)
-                val half = end.subtract(from).scale(.5)
-                val normal = half.cross(camera.subtract(from)).normalize()
-                val width = radius * (.093 + .32 * u) * (.69 + .88 * noise(id+6))
-                // Rear plumes only emerge from behind the incandescent gas.
-                // Avoid a foreshortened dark patch across the centre of the star.
-                GlassOptics.grasp(18, from.add(half), half, normal.scale(width), u, seed,
-                    effects * fade * clear * (.51 + .39 * noise(id+7)), behindFire = facing < .27)
+            val u = age - 1.0 - 19 * noise(id + 1).pow(3)
+            val life = 21.0 + 48 * noise(id + 7)
+            if (u !in .0..life) continue
+            val a = i * 2.399963 + .46 * noise(id + 2)
+            val dir = Vec3(cos(a),.0,sin(a))
+            val tangent = dir.cross(Y)
+            val lift = (.007 + .02 * seed) * (if (impact || i % 3 != 0) 1.0 else -1.0)
+            val reach = .37 + 1.49 * noise(id + 3)
+            val speed = .091 + .22 * noise(id + 6)
+            fun point(tick: Double): Vec3 {
+                val d = reach * (1 - exp(-speed * tick))
+                val h = tick * lift + d * (.02 + .83 * seed.pow(3))
+                val bend = .044 * d * sin(tick * .13 + i)
+                return at.add(dir.scale(radius * d)).add(.0,radius * h,.0).add(tangent.scale(radius * bend))
             }
-            for (j in 0 until if (crowded) 13 else 24) {
-                val key = 113 * id + j * 61
-                val elapsed = seconds - .39 * noise(key + 17)
-                val life = .53 + 3.46 * noise(key)
-                if (elapsed !in .0..life) continue
-                val ratio = elapsed / life
-                val scatter = .019 + .27 * noise(key + 2).pow(3)
-                val spray = velocity.scale(.59+ .60 * noise(key+1))
-                    .add(lateral.scale(radius * scatter * (noise(key+3) - .5) * 2.0))
-                    .add(.0, radius * scatter * (noise(key+4) - .5) * 2.0, .0)
-                val drag = 2.1 + 2.86 * noise(key+7)
-                fun point(s: Double) = birth.add(spray.scale(1.0 - exp(-s * drag)))
-                    .add(.0, -4.9*s*s, .0)
-                val tip = point(elapsed)
-                val tail = point(max(.0, elapsed - (.009 + .021*noise(key+8))))
-                val gain = (1 - ease((ratio - .26) / .74)) * (.36+.64*noise(key+5))
-                val heat = if (ratio < .13) 0xffb755 else if (ratio < .53) 0xff7328 else 0xf44314
-                val width = radius * (.0022 + .0041*noise(key+6).pow(3))
-                c.stroke(tip, tail, width*2.5, heat, gain*.35, width*.42, .0)
-                c.stroke(tip, tail, width, if (ratio < .22) PEARL else heat, gain*.81, width*.34, .0)
-                c.spark(tip, width*(1.09+1.4*noise(key+10)), heat, gain)
+            val p = point(u)
+            val tail = point(max(.0, u - (.17 + .69 * seed)))
+            val flicker = .74 + .26 * sin(3.73 * i + u * .24)
+            val intensity = (1 - ease((u / life - .27) / .73)) * flicker
+            val w = min(radius * (.0016 + .0049 * noise(id + 5).pow(3)), p.distanceTo(camera) * .0035)
+            val tint = if (i % 10 == 0) PEARL else 0xc2e4ff
+            c.stroke(p, tail, w * 1.3, tint, intensity, .0, .0)
+            c.spark(p, w * 1.27, tint, intensity)
+            if (i % 19 == 0 && age > 6) {
+                val pulse = flicker.pow(7)
+                billboard(33, p, w * 24, pulse, noise(id + 11),
+                    effects * intensity * (.27 + .67 * pulse) * ease((age - 6) / 8))
             }
         }
     }

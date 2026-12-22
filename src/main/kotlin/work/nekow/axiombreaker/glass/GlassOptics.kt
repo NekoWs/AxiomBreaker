@@ -92,15 +92,15 @@ internal object GlassOptics {
     }
 
     internal class Facet(val a: Vec3, val b: Vec3, val c: Vec3, val nodes: PrismMotion.Face,
-                         val color: Int, val angle: Float, val crack: Float, behindFire: Boolean = false) {
+                         val color: Int, val angle: Float, val crack: Float) {
         // A full-screen impact is composited last, over all ordinary lenses.
         val depth = when (color ushr 16 and 255) {
-            12, 17, 22, 30 -> -1.0
-            33 -> -.5
+            12, 17, 22, 30, 34 -> -1.0
+            33, 37 -> -.5
             19, 20, 23, 27, 29 -> Double.MAX_VALUE
-            18 -> if (behindFire) Double.MAX_VALUE * .875 else a.lengthSqr() + b.lengthSqr() + c.lengthSqr()
+            36 -> Double.MAX_VALUE * .875
             31 -> Double.MAX_VALUE * .75
-            16 -> Double.MAX_VALUE * .5
+            16, 35 -> Double.MAX_VALUE * .5
             else -> a.lengthSqr() + b.lengthSqr() + c.lengthSqr()
         }
     }
@@ -167,19 +167,18 @@ internal object GlassOptics {
     }
 
     /** All Grasp surfaces share the single depth/color copy with Glass and
-     * Rift. Relight the ground before adding dust, plasma and lens exposure. */
-    fun grasp(mode: Int, center: Vec3, right: Vec3, up: Vec3, time: Double, detail: Double, power: Double,
-              behindFire: Boolean = false) {
+     * Rift. Relight the ground before adding mist, plasma and lens exposure. */
+    fun grasp(mode: Int, center: Vec3, right: Vec3, up: Vec3, time: Double, detail: Double, power: Double) {
         val state = extracting ?: return
         if (power < .004 || RenderSystem.getCompiledPipelineNullable(pipeline) == null) return
         val batch = state.getRenderData(key) ?: ArrayList<Facet>(24).also { state.setRenderData(key, it) }
         val p = center.subtract(state.cameraRenderState.pos)
         val color = ((power.coerceAtMost(1.0) * 255).roundToInt() shl 24) or (mode shl 16)
         fun face(a: Vec3, b: Vec3, c: Vec3, uv: PrismMotion.Face) {
-            batch.add(Facet(a, b, c, uv, color, time.toFloat(), detail.toFloat(), behindFire))
+            batch.add(Facet(a, b, c, uv, color, time.toFloat(), detail.toFloat()))
         }
         if (mode == 16 || mode == 17 || mode == 19 || mode == 20 || mode in 22..23 ||
-            mode == 25 || mode == 27 || mode in 29..32) {
+            mode == 25 || mode == 27 || mode in 29..32 || mode in 34..37) {
             // A vanilla cloud deck can be in the depth texture. Preserve
             // its altitude in unused bits of the full-screen triangle.
             val renderer = Minecraft.getInstance().gameRenderer
