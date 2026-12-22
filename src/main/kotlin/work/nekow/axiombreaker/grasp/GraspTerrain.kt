@@ -64,7 +64,7 @@ internal object GraspTerrain {
         return true
     }
 
-    /** Both falling sand and flowing water can edit neighbouring terrain.
+    /** Both falling sand and flowing liquids can edit neighbouring terrain.
      * Recheck the entire set after callbacks, before waking any. */
     fun canWake(player: ServerPlayer, sight: RiftSight, suspended: Map<BlockPos, BlockState>): Boolean {
         if (suspended.isEmpty()) return true
@@ -81,21 +81,21 @@ internal object GraspTerrain {
         return valid() && suspended.all { (pos, state) -> unchanged(pos, state) }
     }
 
-    // Only the selected volume carries water. Blasts retain the original
+    // Only the selected volume carries liquids. Blasts retain the original
     // dry-terrain filter so a coastal impact cannot drain an entire lake.
     fun excavatable(player: ServerPlayer, pos: BlockPos, state: BlockState) =
         state.fluidState.isEmpty && movable(player, pos, state)
 
     private fun movable(player: ServerPlayer, pos: BlockPos, state: BlockState): Boolean {
         val level = player.level()
-        val water = Grasp.hasWater(state)
-        return !state.isAir && !state.hasBlockEntity() && (state.fluidState.isEmpty || water) &&
-            (state.renderShape == RenderShape.MODEL || water) && state.getDestroySpeed(level, pos) >= 0f &&
+        val liquid = Grasp.hasLiftableFluid(state)
+        return !state.isAir && !state.hasBlockEntity() && (state.fluidState.isEmpty || liquid) &&
+            (state.renderShape == RenderShape.MODEL || liquid) && state.getDestroySpeed(level, pos) >= 0f &&
             state.canEntityDestroy(level, pos, player)
     }
 
     fun select(player: ServerPlayer, sight: RiftSight, data: GraspData, radius: Int): Pair<GraspMark, Double>? {
-        val hit = Grasp.ray(player, Grasp.RANGE, water = true)
+        val hit = Grasp.ray(player, Grasp.RANGE, fluid = true)
         if (hit.type != HitResult.Type.BLOCK) return null
         val anchor = hit.blockPos.immutable()
         val level = player.level()
@@ -129,7 +129,7 @@ internal object GraspTerrain {
                 val state = chunk.getBlockState(pos)
                 // Bedrock at the bottom of a flat world is never part of the cut.
                 if (state.isAir || state.getDestroySpeed(level, pos) < 0f ||
-                    state.block is LiquidBlock && !Grasp.hasWater(state)) continue
+                    state.block is LiquidBlock && !Grasp.hasLiftableFluid(state)) continue
                 if (!movable(player, pos, state) || data.marked(pos) || !level.worldBorder.isWithinBounds(pos)) return null
                 cells[pos] = state
                 top = pos
@@ -265,9 +265,9 @@ internal object GraspTerrain {
 
     private class Edit(val pos: BlockPos, val before: BlockState, val after: BlockState) {
         var notify = false
-        // Interior water is held by the field. Its onPlace tick still runs
+        // Interior liquid is held by the field. Its onPlace tick still runs
         // through the normal scheduler, and unbinding wakes it explicitly.
-        val simple = after.isAir || after.block === Blocks.WATER ||
+        val simple = after.isAir || after.block is LiquidBlock ||
             after.isSolidRender && after.block.javaClass == Block::class.java
         var slot = 0
     }
@@ -431,14 +431,16 @@ internal object GraspTerrain {
                 }
             }
         }
-        for (snap in changes) {
-            val pos = snap.pos
-            val edit = index.get(pos) ?: continue
-            val state = edit.after
-            if (level.getBlockState(pos) !== state) continue
-            state.onPlace(level, pos, snap.state, false)
-            val flags = if (edit.notify) PUBLISH else Block.UPDATE_CLIENTS or Block.UPDATE_KNOWN_SHAPE or Block.UPDATE_SUPPRESS_DROPS
-            level.markAndNotifyBlock(pos, level.getChunkAt(pos), snap.state, state, flags, Block.UPDATE_LIMIT)
+        GraspData.publishLift(level, dest) {
+            for (snap in changes) {
+                val pos = snap.pos
+                val edit = index.get(pos) ?: continue
+                val state = edit.after
+                if (level.getBlockState(pos) !== state) continue
+                state.onPlace(level, pos, snap.state, false)
+                val flags = if (edit.notify) PUBLISH else Block.UPDATE_CLIENTS or Block.UPDATE_KNOWN_SHAPE or Block.UPDATE_SUPPRESS_DROPS
+                level.markAndNotifyBlock(pos, level.getChunkAt(pos), snap.state, state, flags, Block.UPDATE_LIMIT)
+            }
         }
         return true
     }

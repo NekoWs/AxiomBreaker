@@ -1,6 +1,7 @@
 package work.nekow.axiombreaker.grasp
 
 import net.minecraft.client.Minecraft
+import net.minecraft.world.phys.AABB
 import net.minecraft.world.phys.Vec3
 import work.nekow.axiombreaker.ease
 import work.nekow.axiombreaker.glass.GlassOptics
@@ -26,6 +27,10 @@ internal class GraspBlast(frame: ProceduralFrame, private val shot: GraspShot) :
     private val light = if (settings.hideLightningFlash().get()) .42 else 1.0
 
     fun draw(flashAge: Double) {
+        if (contact < 10) GlassOptics.cloudSpan(AABB(shot.core, end).inflate(body),
+            1 - ease(contact / 10))
+        if (contact >= .0 && age < 52) GlassOptics.cloudSpan(AABB(end, end).inflate(radius).expandTowards(.0, radius, .0),
+            ease(contact / 5) * (1 - ease((age - 20) / 32)))
         if (contact < 2.0 && t >= .0 && light == 1.0) {
             // Anchor the rushing air to the destination. The floating island
             // often starts high above or even behind the player's camera.

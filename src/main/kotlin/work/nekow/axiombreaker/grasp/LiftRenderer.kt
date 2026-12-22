@@ -51,7 +51,7 @@ internal object LiftRenderer {
         private val sz = box.maxZ.roundToInt() - z0 + 1
         private val strideY = sx * sz
         private val states = arrayOfNulls<BlockState>(strideY * sy)
-        // Zero is an opening, one is opaque rock, two is water. Interior
+        // Zero is an opening, one is opaque, two is water, three is lava. Interior
         // tests only need these bytes, even for a 32³ block selection.
         private val cover = ByteArray(states.size)
         private val ordinal = IntArray(states.size)
@@ -68,7 +68,8 @@ internal object LiftRenderer {
                 states[index] = blocks[i]
                 cover[index] = when {
                     blocks[i].isSolidRender -> 1
-                    !blocks[i].fluidState.isEmpty -> 2
+                    Grasp.hasWater(blocks[i]) -> 2
+                    !blocks[i].fluidState.isEmpty -> 3
                     else -> 0
                 }
                 ordinal[index] = i + 1
@@ -97,7 +98,10 @@ internal object LiftRenderer {
             if (cover[index].toInt() == 0) return false
             if (block.isSolidRender) {
                 for (offset in offsets) if (cover[index + offset].toInt() != 1) return true
-            } else for (offset in offsets) if (cover[index + offset].toInt() == 0) return true
+            } else for (offset in offsets) {
+                val near = cover[index + offset]
+                if (near.toInt() != 1 && near != cover[index]) return true
+            }
             return false
         }
 
@@ -125,7 +129,7 @@ internal object LiftRenderer {
                     val near = index + offset
                     if (ordinal[near] > consumed) update(near)
                 }
-                // Water heights and model ambient occlusion can sample diagonal
+                // Fluid heights and model ambient occlusion can sample diagonal
                 // neighbours. Invalidate adjacent section meshes at seams too.
                 for (x in ((p.x - 1) shr 4)..((p.x + 1) shr 4))
                     for (y in ((p.y - 1) shr 4)..((p.y + 1) shr 4))
@@ -354,10 +358,11 @@ internal object LiftRenderer {
                     val pos = BlockPos(x, anchor.y + y, z)
                     if (!level.isInsideBuildHeight(pos)) continue
                     val state = chunk.getBlockState(pos)
+                    val fluid = Grasp.hasLiftableFluid(state)
                     if (state.isAir || state.getDestroySpeed(level, pos) < 0f ||
-                        state.block is LiquidBlock && !Grasp.hasWater(state)) continue
-                    if (state.hasBlockEntity() || state.renderShape != RenderShape.MODEL && !Grasp.hasWater(state) ||
-                        !state.fluidState.isEmpty && !Grasp.hasWater(state)) {
+                        state.block is LiquidBlock && !fluid) continue
+                    if (state.hasBlockEntity() || !fluid &&
+                        (state.renderShape != RenderShape.MODEL || !state.fluidState.isEmpty)) {
                         failed = true
                         return
                     }

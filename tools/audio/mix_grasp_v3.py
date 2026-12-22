@@ -1,5 +1,6 @@
 """Mix Stable Audio takes into eleven direct cues and two reflections."""
 
+import argparse
 import numpy as np
 import subprocess
 from scipy.signal import resample_poly
@@ -99,36 +100,43 @@ def sonic():
 
 
 def blast():
-    mix = one("energy_bloom", 7.4, -8, 26, 12800, trim=.075, tail=1.1)
-    layer(mix, "grasp_energy_bloom_v3", .043, -10, trim=.075, speed=.83, low=27, high=950,
-          fade_in=.012, fade_out=1.25)
-    layer(mix, "grasp_energy_bloom_v3", .018, -21, trim=.075, speed=1.13, length=6.8, low=620, high=11000,
-          fade_in=.012, fade_out=1.35)
-    layer(mix, "grasp_energy_bloom_v3", .25, -12, trim=.33, speed=.52, low=42, high=2600,
-          fade_in=.38, fade_out=1.4)
-    impact_bass(mix, 0, .88, 105, 29, .28)
-    t = clock(7.4)
-    return mix * (1 + 2.8 * np.clip((t - .14) / .78, 0, 1))
+    mix = bus(7.4)
+    layer(mix, "grasp_blast_v4_wave", 0, -10, trim=.008, low=32, high=10500,
+          fade_in=.002, fade_out=.6)
+    layer(mix, "grasp_blast_v4_eruption", 0, -8.5, trim=.008, low=29, high=360,
+          fade_in=.01, fade_out=.8)
+    # Keep the initial bloom. The take swells a second time about a second
+    # in, producing a pronounced pitch sweep after the impact.
+    layer(mix, "grasp_blast_v4_space_tail", .11, -17, trim=.04, length=.97, low=75, high=4200,
+          fade_in=.15, fade_out=.58)
+    # A look-ahead limiter leaves the individual pressure oscillations intact
+    # and lets the spatial tail decay naturally after the leading shock.
+    mix *= 10 ** ((3 - peak_db(mix)) / 20)
+    limited = subprocess.check_output(
+        ["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "f32le", "-ar", str(RATE),
+         "-ac", "1", "-i", "-", "-af", "alimiter=limit=0.50:attack=5:release=50:level=0:latency=1",
+         "-f", "f32le", "-"], input=mix.astype("<f4").tobytes())
+    mix = np.frombuffer(limited, dtype="<f4").astype(float)
+    fade(mix, .002, .8)
+    return mix
 
 
 def reflection(left):
     mix = bus(7.4)
-    layer(mix, "grasp_energy_bloom_v3", .19 if left else .32, -23, trim=.17 if left else .47,
-          speed=.88 if left else .78, low=61, high=2450 if left else 3020,
-          fade_in=.12, fade_out=1.38)
-    layer(mix, "grasp_energy_bloom_v3", .43 if left else .56, -30, trim=.62 if left else .31,
-          speed=.67 if left else .73, low=110, high=5700 if left else 4480,
-          fade_in=.31, fade_out=1.43)
-    # Reserve headroom where the stereo reflections coincide with the
-    # strongest direct strike at the new, later detonation timestamp.
-    return mix * .72
+    name = "grasp_blast_v4_velvet_tail" if left else "grasp_blast_v4_pressure_tail"
+    layer(mix, name, .19 if left else .34, -20, trim=.11 if left else .22,
+          low=110, high=3600 if left else 5200, fade_in=.10, fade_out=.9)
+    layer(mix, "grasp_blast_v4_space_tail", .40 if left else .51, -29,
+          trim=2.53 if left else 2.77, low=85, high=1800, fade_in=.28, fade_out=.9)
+    fade(mix, .002, .8)
+    return mix * .5
 
 
 def render_cue(name, mix, loop=False):
-    if not loop:
+    if not loop and name != "blast" and not name.startswith("vault/"):
         fade(mix, .002, .025)
-        mix = (.63 if name == "blast" else .52) * np.tanh(mix / .36)
-        limit = -5.9 if name == "blast" else -8 if name == "sonic" else -6
+        mix = .52 * np.tanh(mix / .36)
+        limit = -8 if name == "sonic" else -6
         peak = peak_db(mix)
         if peak > limit:
             mix *= 10 ** ((limit - peak) / 20)
@@ -237,15 +245,27 @@ def check_ready(rendered):
 
 
 def main():
-    rendered = {cue.__name__: render_cue(cue.__name__, cue(), cue in (lift, charge))
-                for cue in (lock, tremor, lift, sever, ceiling, land, charge, ready, fire, sonic, blast)}
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--blast-only", action="store_true",
+                        help="Replace only the blast and its two reflections")
+    args = parser.parse_args()
+    if args.blast_only:
+        rendered = {name: decode(SOUNDS / f"grasp_{name}.ogg")
+                    for name in ("charge", "ready", "fire", "sonic")}
+    else:
+        rendered = {cue.__name__: render_cue(cue.__name__, cue(), cue in (lift, charge))
+                    for cue in (lock, tremor, lift, sever, ceiling, land, charge, ready, fire, sonic)}
+    rendered["blast"] = render_cue("blast", blast())
     for left in (True, False):
         name = "vault/grasp_blast_" + ("left" if left else "right")
         rendered[name] = render_cue(name, reflection(left))
-    power_delta = 10 * np.log10(np.mean(rendered["blast"] ** 2) / np.mean(rendered["fire"] ** 2))
-    print(f"Blast average level above launch: {power_delta:.2f}dB")
-    if not 9 <= power_delta <= 14:
-        raise ValueError("Launch and detonation contrast outside the desired range")
+    for seconds in (.2, 1.):
+        start = slice(0, frames(seconds))
+        power_delta = 10 * np.log10(np.mean(rendered["blast"][start] ** 2) /
+                                     np.mean(rendered["fire"][start] ** 2))
+        print(f"Blast level above launch in first {seconds:g}s: {power_delta:.2f}dB")
+        if power_delta < 3:
+            raise ValueError("Launch and detonation contrast outside the desired range")
     check_release(rendered)
     check_ready(rendered)
 

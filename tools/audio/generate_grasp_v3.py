@@ -42,7 +42,17 @@ RETAKES = [
 ]
 
 
-def workflow(name, seconds, prompt, seed):
+# Selected full-rate pressure wave, low-frequency strike and spatial tails.
+BLAST_RETAKES = [
+    ('grasp_blast_v4_wave', 8.0, 'A vast supernatural shockwave of pure radiant power bursting outward suddenly. Single tight heavy low frequency pressure punch, an instantly expanded broad low-mid turbulent rush whose natural dark rumble rolls away across a huge open valley, with a smooth long cavernous decay. The texture is organic deep non-tonal air displacement and distant thunder, warm and spacious, spectacular large scale. Isolated cinematic sound effect. No music, melody, voices, screams, tonal whistles, metallic resonance, chemical explosives, fire, electricity, crackling debris, recurring impacts, clipping or distortion.', 86122512),
+    ('grasp_blast_v4_eruption', 8.0, 'An immense cinematic sonic release of the radiant energy of a star, a sudden single very loud powerful broad acoustic pressure pulse, hard physical onset with a weighty lower midrange body, instantaneously flowing into dense expansive non-tonal roar, then smooth naturally decaying textured air rushing across a huge landscape. Exceptionally huge acoustic dimension, solid realistic dynamic body and extended low rumble. Isolated cinematic sound effect. No music, melody, voices, screams, tonal whistles, metallic resonance, chemical explosives, fire, electricity, crackling debris, recurring impacts, clipping or distortion.', 86122532),
+    ('grasp_blast_v4_space_tail', 8.0, 'Long atmospheric echo bed of an exceptionally gigantic burst of pure supernatural energy. One broad low-mid broadband roaring wave composed of organically fluctuating noise and smooth heavy distant atmospheric rumble with diffuse spacious reflections. Constantly flowing soft textured noise, very expansive and deep, smoothly and gradually fading in amplitude from beginning to end over seven seconds. Isolated cinematic ambience sound effect. No music, melody, voices, screams, tonal whistles, pitched sweep, metallic resonance, chemical explosives, fire, electricity, crackling debris, distinct secondary impacts, clipping or distortion.', 86122523),
+    ('grasp_blast_v4_velvet_tail', 8.0, 'One huge receding atmospheric soft bass roar caused by an impossible mass of air expanding all the way to the horizon. Extremely broad and dark acoustic texture made of billowing continuous wind noise and deep diffuse spatial reflections; spacious, awesome, rich. Initially very strong, fades smoothly in volume over seven seconds, no change in pitch. Isolated cinematic ambience sound effect. No music, melody, voices, screams, tonal whistles, pitched sweep, metallic resonance, chemical explosives, fire, electricity, crackling debris, distinct secondary impacts, clipping or distortion.', 86122525),
+    ('grasp_blast_v4_pressure_tail', 8.0, 'An immense pure energy force flood rushing away into infinite sky. A deeply textured continuous roar of pressurized air with an organic low rumbling body and a broad midrange noise texture, distant reverberation and long enveloping tail. Deep and soft nonmusical broadband acoustic detail, smooth gradual amplitude decay. An isolated sustained roar of air, no sharp onset or distinct new sounds. Isolated cinematic ambience sound effect. No music, melody, voices, screams, tonal whistles, pitched sweep, metallic resonance, chemical explosives, fire, electricity, crackling debris, distinct secondary impacts, clipping or distortion.', 86122524),
+]
+
+
+def workflow(stem, seconds, prompt, seed):
     return {
         "25": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "stable_audio_3_medium.safetensors"}},
         "26": {"class_type": "CLIPLoader", "inputs": {"clip_name": "t5gemma_b_b_ul2.safetensors", "type": "stable_audio", "device": "default"}},
@@ -51,7 +61,7 @@ def workflow(name, seconds, prompt, seed):
         "11": {"class_type": "EmptyLatentAudio", "inputs": {"seconds": seconds, "batch_size": 1}},
         "3": {"class_type": "KSampler", "inputs": {"seed": seed, "steps": 8, "cfg": 1.0, "sampler_name": "lcm", "scheduler": "simple", "denoise": 1.0, "model": ["25", 0], "positive": ["6", 0], "negative": ["7", 0], "latent_image": ["11", 0]}},
         "12": {"class_type": "VAEDecodeAudio", "inputs": {"vae": ["25", 2], "samples": ["3", 0]}},
-        "57": {"class_type": "SaveAudioAdvanced", "inputs": {"filename_prefix": "grasp_" + name + "_v3", "format": "flac", "audio": ["12", 0]}},
+        "57": {"class_type": "SaveAudioAdvanced", "inputs": {"filename_prefix": stem, "format": "flac", "audio": ["12", 0]}},
     }
 
 
@@ -69,8 +79,9 @@ def main():
 
     suffix = " Isolated cinematic magical sound effect. No music, melody, voice or speech."
     jobs = [(name, seconds, prompt + suffix, 86122301 + i) for i, (name, seconds, prompt) in enumerate(CUES)]
-    for name, seconds, prompt, seed in jobs + RETAKES:
-        destination = TAKES / f"grasp_{name}_v3.flac"
+    jobs = [(f"grasp_{name}_v3", seconds, prompt, seed) for name, seconds, prompt, seed in jobs + RETAKES]
+    for name, seconds, prompt, seed in jobs + BLAST_RETAKES:
+        destination = TAKES / f"{name}.flac"
         if destination.exists():
             print(f"{name}: saved", flush=True)
             continue

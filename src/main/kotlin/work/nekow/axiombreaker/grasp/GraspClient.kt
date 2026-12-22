@@ -11,6 +11,8 @@ import net.minecraft.network.chat.Component
 import net.minecraft.sounds.SoundEvent
 import net.minecraft.sounds.SoundSource
 import net.minecraft.util.Util
+import net.minecraft.world.item.SwingAnimationType
+import net.minecraft.world.item.component.SwingAnimation
 import net.minecraft.world.phys.AABB
 import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.chunk.LevelChunk
@@ -68,11 +70,6 @@ internal object GraspClient {
         private set
     fun released(owner: UUID) {
         val field = fields[owner] ?: return
-        if (owner == mc.player?.uuid && field.charging && !field.waiting) {
-            // Cover the network round trip as the shot packet follows the
-            // cleared mark. A failed throw only hides the preview briefly.
-            suppressHover(field.level.gameTime + 12L)
-        }
         field.freeze()
     }
 
@@ -144,13 +141,14 @@ internal object GraspClient {
         }
     }
 
-    internal class Field(val level: ClientLevel, val signal: GraspSignal, landingFrom: Field? = null) {
+    internal class Field(val level: ClientLevel, val signal: GraspSignal, previous: Field? = null) {
         val id = -(++serial)
         val center = Grasp.center(signal.anchor)
         val lifting = signal.phase == Phase.LIFT
         val charging = signal.phase == Phase.CHARGE
         val paused = signal.phase == Phase.PAUSED
         val order = signal.positions.map(BlockPos::of)
+        private val marked by lazy(LazyThreadSafetyMode.NONE) { order.toHashSet() }
         private val extents = Extents(signal.anchor, order)
         private val originalBounds = extents.advance(order, 0)
         val clearance = (Grasp.DEPTH - extents.y.indexOfFirst { it > 0 }).coerceAtLeast(1).toDouble()
@@ -166,14 +164,14 @@ internal object GraspClient {
             }
         }
         private val high = if (lifting) order.maxByOrNull { it.y } else null
-        private var severed: Long = landingFrom?.severed ?: -1L
+        private var severed: Long = if (signal.phase == Phase.LAND) previous?.severed ?: -1L else -1L
         val severAge get() = age(severed)
         private var armed = true
         private val start = level.gameTime - signal.ticks
         private var released: Double? = null
         private val cutAt = Util.getMillis()
         private var tremorAt = -1L
-        private var ceilingAt: Long = landingFrom?.ceilingAt ?: -1L
+        private var ceilingAt: Long = if (signal.phase == Phase.LAND) previous?.ceilingAt ?: -1L else -1L
         var ignited = false
             private set
         private var canHit = true
@@ -182,8 +180,27 @@ internal object GraspClient {
         val cutAge get() = age(cutAt)
         val tremorAge get() = age(tremorAt)
         val ceilingAge get() = age(ceilingAt)
-        private val visualTicks get() = elapsed + if (released != null || paused) .0
-            else ((Util.getMillis() - lastTick) / 50.0).coerceIn(.0, 1.0)
+        private val continued = (charging || paused) && previous?.motion != null && previous.core == signal.focus
+        private val motion: GraspMotion? = when {
+            continued -> previous?.motion?.also { it.transition(charging, cutAt) }
+            charging || paused -> GraspMotion(cutAt, charging)
+            else -> null
+        }
+        private val previousPose = if (continued) previous?.visualTicks else null
+        private var heldPose: Double? = null
+        val activity get() = motion?.weight(Util.getMillis()) ?: .0
+        val lightTime get() = (Util.getMillis() - (motion?.born ?: cutAt)) / 50.0
+        val orbitPhase get() = (motion?.drift(Util.getMillis()) ?: .0) * GraspMotion.RADIANS
+        private val visualTicks: Double get() {
+            heldPose?.let { return it }
+            if (ignited) return Grasp.DRAW.toDouble()
+            val now = Util.getMillis()
+            val raw = elapsed + if (paused) .0 else ((now - lastTick) / 50.0).coerceIn(.0, 1.0)
+            // Reconcile only the small visual difference between the local
+            // release and the saved tick. The server still owns every cell.
+            val startPose = previousPose ?: return raw
+            return startPose + (raw - startPose) * ease((now - cutAt) / 180.0)
+        }
         private var lastHeight = .0
         private var expire = 0L
         private var restored = false
@@ -277,7 +294,7 @@ internal object GraspClient {
             if (charging || paused) {
                 val shards = if (signal.shards.isEmpty() && !paused && signal.spent == 0)
                     GraspShard.sample(order, signal.target) { snapshot[it] } else signal.shards
-                GraspOrbit.show(id, level, shards, core, signal.target) { visualTicks }
+                GraspOrbit.show(id, level, shards, core, signal.target, checkNotNull(motion)) { visualTicks }
                 if (signal.ticks >= Grasp.DRAW) ignited = true
             }
             when (signal.phase) {
@@ -288,12 +305,35 @@ internal object GraspClient {
             update()
         }
 
+        fun aim(): GraspStrike.Target? {
+            if (!ignited || !charging || released != null) return null
+            val player = mc.player ?: return null
+            if (player.uuid != signal.owner || mc.cameraEntity !== player || player.useItem.item !is GraspStaff) return null
+            return GraspStrike.aim(player, marked) { level.isLoaded(it) }
+        }
+
         fun freeze() {
             if ((lifting || charging) && released == null) {
+                // Both the key edge and the following client tick can enter
+                // here. Freeze the last ray once, before any further turn.
+                val target = aim()
+                if (charging && !ignited) {
+                    heldPose = visualTicks
+                    motion?.transition(false, Util.getMillis())
+                }
                 released = requested.roundToInt().toDouble()
                 detectSeparation(released!!)
                 tone?.let { mc.soundManager.stop(it) }
                 tone = null
+                if (target != null) {
+                    suppressHover(level.gameTime + 12L)
+                    val player = mc.player ?: return
+                    player.swing(player.usedItemHand, SwingAnimation(SwingAnimationType.STAB, 6), false)
+                    // A real shot closes this field immediately. Let the
+                    // reticle and line finish independently of its lifetime.
+                    val source = core
+                    play(target.end, 4) { frame -> GraspGuide(frame, target.end, source, target).draw(release = true) }
+                }
             }
         }
 
@@ -418,7 +458,7 @@ internal object GraspClient {
         if (signal.phase == Phase.LAND) previous?.detectSeparation(signal.lift.toDouble())
         previous?.stop(signal)
         if (signal.phase != Phase.CLEAR) {
-            val field = Field(level, signal, previous?.takeIf { signal.phase == Phase.LAND })
+            val field = Field(level, signal, previous)
             fields[signal.owner] = field
             field.start()
             if (signal.phase == Phase.LAND && signal.owner == mc.player?.uuid) {
@@ -447,7 +487,7 @@ internal object GraspClient {
         blasts.add(nova)
         if (local) {
             suppressHover(detonation + 12L)
-            kick = Kick(1.14 + .80 * force, Impulse.LAUNCH)
+            kick = Kick(1.14 + .80 * force, Impulse.LAUNCH, fields[shot.owner]?.activity ?: 1.0)
             mc.player?.sendOverlayMessage(Component.empty())
         }
         var onset = -1L
@@ -480,7 +520,7 @@ internal object GraspClient {
 
     private enum class Impulse { LIFT, LAUNCH, CONTACT, NOVA }
 
-    private class Kick(val power: Double, val kind: Impulse = Impulse.LIFT) {
+    private class Kick(val power: Double, val kind: Impulse = Impulse.LIFT, val focus: Double = 1.0) {
         private val start = Util.getMillis()
         val age get() = (Util.getMillis() - start) * .001
     }
@@ -526,8 +566,8 @@ internal object GraspClient {
         val field = fields[player.uuid]
         val k = kick
         val zoom = when {
-            field?.charging == true -> -.11 * ease(field.fraction)
-            k?.kind == Impulse.LAUNCH -> (-.11 - .085 * ease(k.age / .09) +
+            field?.charging == true || field?.paused == true -> -.11 * ease(field.fraction) * field.activity
+            k?.kind == Impulse.LAUNCH -> (-.11 * k.focus - (.195 - .11 * k.focus) * ease(k.age / .09) +
                 (.195 + .093 * k.power) * ease((k.age - .09) / .061)) * (1 - ease((k.age - .16) / .21))
             k?.kind == Impulse.CONTACT -> .055 * (1 - ease(k.age / .10)) - .12 * ease(k.age / .63)
             k?.kind == Impulse.NOVA -> (-.12 + (.12 + .104 * k.power) * ease(k.age / .093)) *
@@ -577,7 +617,7 @@ internal object GraspClient {
             if (hover?.active != true) {
                 val origin = player.eyePosition
                 hover = play(origin, Grasp.HOLD) { frame ->
-                    val hit = Grasp.ray(player, Grasp.RANGE, water = true)
+                    val hit = Grasp.ray(player, Grasp.RANGE, fluid = true)
                     LiftRenderer.aim(level, hit.blockPos.takeIf { hit.type == HitResult.Type.BLOCK }, GraspInput.radius)
                     if (hit.type == HitResult.Type.BLOCK) GraspArt(frame, origin).selection(hit.blockPos, GraspInput.radius)
                 }

@@ -58,12 +58,14 @@ internal class GraspArt(frame: ProceduralFrame, origin: Vec3) : GraspBrush(frame
         val landing = field.signal.phase == GraspSignal.Phase.LAND
         val h = field.height
         val box = field.bounds?.move(.0, h, .0)
+        if (box != null) GlassOptics.cloudSpan(box)
         val pulse = if (landing) 1 - ease((t - 1) / 8.0) else .0
         val surge = if (field.lifting) field.speed else pulse
         if (box != null) {
-            val skin = if (field.lifting) .72 + .28 * surge else if (field.charging) .83 else .89 * pulse
+            val converting = field.charging || field.paused
+            val skin = if (field.lifting) .72 + .28 * surge else if (converting) .83 * field.activity else .89 * pulse
             if (skin > .01 && effects > .0) boundary(box, skin * effects, surge)
-            edges(box, surge, field.charging)
+            edges(box, surge, field.activity, if (converting) field.lightTime else t)
             if (field.lifting && h > .01) {
                 if (effects > .0 && field.signal.owner == Minecraft.getInstance().player?.uuid)
                     GlassOptics.grasp(20, box.center, Vec3.ZERO, Vec3.ZERO, t, .48,
@@ -107,17 +109,17 @@ internal class GraspArt(frame: ProceduralFrame, origin: Vec3) : GraspBrush(frame
         pane(z, x, y)
     }
 
-    private fun edges(box: AABB, surge: Double, charging: Boolean) {
+    private fun edges(box: AABB, surge: Double, activity: Double, phase: Double) {
         val top = square(box.center.add(.0, .5 * box.ysize, .0), .5 * box.xsize, .5 * box.zsize)
         val base = top.map { it.add(.0, -box.ysize, .0) }
         val w = (.035 + box.center.distanceTo(camera) * .00065).coerceAtMost(.113) * (1 + .45 * surge)
-        val tint = if (charging) GOLD else CYAN
+        val tint = net.minecraft.util.ARGB.srgbLerp(activity.toFloat(), CYAN, GOLD)
         fun lines(c: ProceduralCanvas, lit: Boolean) {
             fun edge(a: Vec3, b: Vec3, index: Int) {
-                val u = (t * .025 + index * .227) % 1
+                val u = (phase * .025 + index * .227) % 1
                 if (lit) {
                     c.stroke(a, b, w * 7.2, BLUE, .21 + surge * .19)
-                    c.stroke(a, b, w * 3.3, if (charging && index in 4..7) GOLD else CYAN, .33 + surge * .2)
+                    c.stroke(a, b, w * 3.3, if (index in 4..7) tint else CYAN, .33 + surge * .2)
                     c.stroke(a, b, w, WHITE, .78)
                     c.stroke(a.lerp(b, max(.0, u - .24)), a.lerp(b, u), w * 1.2, tint, .0, w * 2.5, .88)
                     c.star(a.lerp(b, u), w * 2.8, tint, sin(PI * u))
@@ -326,22 +328,29 @@ internal class GraspArt(frame: ProceduralFrame, origin: Vec3) : GraspBrush(frame
         val r = min(Grasp.coreRadius(field.signal.target, f), max(.4, camera.distanceTo(at) * .12))
         val (right, up) = basis(at)
         val ready = field.ignited
-        // Match the block meshes on release/resume. Only an unlocked core
-        // breathes on its own clock.
-        val tick = if (ready) t else f * Grasp.DRAW
+        field.aim()?.let { GraspGuide(frame, field.center, at, it).draw(release = false) }
+        val active = field.activity
+        val idle = 1 - active
+        val time = field.lightTime
+        val tick = f * Grasp.DRAW
         val collapse = ease((tick - 40) / 20)
         val disc = if (ready) .0 else ease((tick - 3) / 14) * (1 - ease((tick - 54) / 6))
         val local = field.signal.owner == Minecraft.getInstance().player?.uuid
         val radius = GraspOrbit.radius(power)
-        val pulse = if (ready) .5 + .5 * sin(tick * .17) else .0
-        val core = r * if (ready) 1.0 + .024 * pulse else 1 + .21 * collapse - .39 * ease((tick - 57) / 5)
+        val reach = max(r * 2, radius * disc)
+        GlassOptics.cloudSpan(AABB(at, at).inflate(reach))
+        val pulse = .5 + .5 * sin(time * .17)
+        val breath = sin(time * .151) + .29 * sin(time * .30 - .4)
+        val core = r * if (ready) 1.0 + .024 * pulse
+            else (1 + .21 * collapse - .39 * ease((tick - 57) / 5)) * (1 + idle * .079 * breath)
         if (effects > .0) {
             GlassOptics.grasp(29, at, Vec3.ZERO, Vec3.ZERO, core, power, effects * (.27 + .72 * f))
-            if (!field.paused && local)
+            if (local && active > .0)
                 GlassOptics.grasp(23, at, Vec3.ZERO, Vec3.ZERO, tick, collapse,
-                    effects * if (ready) .19 else .12 + .76 * f)
-            if (disc > .0) GlassOptics.grasp(35, at, Vec3.ZERO, Vec3.ZERO, tick, radius, effects * disc)
-            billboard(14, at, core / .30, tick, f, effects)
+                    effects * active * if (ready) .19 else .12 + .76 * f)
+            if (disc > .0) GlassOptics.grasp(35, at, Vec3.ZERO, Vec3.ZERO, tick, radius,
+                effects * disc * (.58 + .42 * active), field.orbitPhase)
+            billboard(14, at, core / .30, time, f, effects)
         }
         frame.layer("conversion", glow, ProceduralPriority.OUTLINE) { c ->
             val w = max(.036 + .064 * power, camera.distanceTo(at) * .00135) * (1 + .56 * collapse)
@@ -353,13 +362,13 @@ internal class GraspArt(frame: ProceduralFrame, origin: Vec3) : GraspBrush(frame
             // stream. The largest arcs are actual block tracks, not particles.
             val extent = (radius - core) * disc * (1 - collapse)
             for (i in 0 until if (crowded) 90 else 260) {
-                val u = (noise(i * 17) + tick * (.021 + .036 * noise(i * 53))) % 1
-                val a = noise(i * 37) * TAU + u * (1.4 + 1.8 * collapse) + .034 * tick
+                val u = (noise(i * 17) + time * (.021 + .036 * noise(i * 53))) % 1
+                val a = noise(i * 37) * TAU + u * (1.4 + 1.8 * collapse) + .034 * time
                 val dir = right.scale(cos(a)).add(up.scale(sin(a)))
                 val side = up.scale(cos(a)).subtract(right.scale(sin(a)))
-                val reach = (1 - u) * (core * 1.8 + extent * (.28 + .84 * noise(i * 31)))
+                val reach = (1 - u) * (core * 1.8 + extent * active * (.28 + .84 * noise(i * 31)))
                 val p = at.add(dir.scale(core * .91 + reach))
-                val k = sin(PI * u) * if (ready) .36 else .18 + .78 * f
+                val k = sin(PI * u) * if (ready) .36 else (.18 + .78 * f) * active
                 val tail = p.add(dir.scale(.16 * reach)).subtract(side.scale(.12 * (core + reach)))
                 val width = (.013 + .089 * noise(i * 23)) * (.27 + .79 * power)
                 c.stroke(p, tail, width, if (i % 8 == 0) PEARL else WHITE, k, .0, .0)
@@ -367,6 +376,22 @@ internal class GraspArt(frame: ProceduralFrame, origin: Vec3) : GraspBrush(frame
             }
             c.disc(at, right, up, core * 1.85, 0x99cfff, .49, sides = 64)
             c.disc(at, right, up, core, WHITE, 1.0, .96, 64)
+            // A suspended star sheds orbiting light, without pulling more
+            // matter into it. Its phase carries across rapid re-presses.
+            if (idle > .01) {
+                val wisp = max(core * .032, camera.distanceTo(at) * .00145)
+                for (i in 1..32) {
+                    val a = noise(47 * i) * TAU + time * (.038 + .041 * noise(i * 71))
+                    val d = core * (1.14 + 1.24 * noise(i * 39) + .12 * breath)
+                    val h = .55 + .46 * noise(i * 17)
+                    fun orbit(angle: Double) = at.add(right.scale(d * cos(angle)))
+                        .add(up.scale(d * h * sin(angle)))
+                    val p = orbit(a)
+                    val k = idle * (.49 + .48 * sin(3 * a + i))
+                    c.stroke(p, orbit(a - .27), wisp, ICE, k, .0, .0)
+                    c.spark(p, wisp * 1.65, WHITE, k)
+                }
+            }
             if (ready) {
                 for (i in 0 until 8) {
                     val angle = i * PI / 4.0

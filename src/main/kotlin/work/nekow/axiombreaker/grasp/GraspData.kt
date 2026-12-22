@@ -7,6 +7,7 @@ import net.minecraft.core.BlockPos
 import net.minecraft.core.UUIDUtil
 import net.minecraft.resources.Identifier
 import net.minecraft.server.level.ServerLevel
+import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.FallingBlock
 import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.saveddata.SavedData
@@ -144,6 +145,11 @@ internal class GraspData(private val marks: MutableMap<UUID, GraspMark> = linked
         return marks[owner]?.cells?.containsKey(pos) == true
     }
 
+    private fun markedLava(pos: BlockPos): Boolean {
+        val owner = index.get(pos.asLong()) ?: return false
+        return marks[owner]?.cells?.get(pos)?.block === Blocks.LAVA
+    }
+
     fun takeChanges(): Set<UUID> = changed.toSet().also { changed.clear() }
 
     fun prune(level: ServerLevel, owner: UUID): Boolean {
@@ -158,10 +164,13 @@ internal class GraspData(private val marks: MutableMap<UUID, GraspMark> = linked
         val mark = marks[owner] ?: return
         this[owner] = null
         for ((pos, state) in mark.cells) {
-            if (state.block !is FallingBlock && !Grasp.hasWater(state)) continue
+            if (state.block !is FallingBlock && !Grasp.hasLiftableFluid(state)) continue
             if (!level.isLoaded(pos) || level.getBlockState(pos) !== state) continue
             if (state.block is FallingBlock) level.scheduleTick(pos, state.block, 2)
-            if (Grasp.hasWater(state)) {
+            if (Grasp.hasLiftableFluid(state)) {
+                // A lava contact reaction may have been deferred by the field.
+                if (state.block === Blocks.LAVA) state.onPlace(level, pos, state, false)
+                if (level.getBlockState(pos) !== state) continue
                 val type = state.fluidState.type
                 level.scheduleTick(pos, type, type.getTickDelay(level))
             }
@@ -193,6 +202,7 @@ internal class GraspData(private val marks: MutableMap<UUID, GraspMark> = linked
             Supplier { GraspData() }, codec)
         // The hot block-change hook must never ask storage to load a file.
         private val attached = WeakHashMap<ServerLevel, GraspData>()
+        private val publishing = WeakHashMap<ServerLevel, Map<BlockPos, BlockState>>()
         // Reattach before the first falling-block or fluid tick after a restart.
         // Merely visiting a dimension must not create a new saved data file.
         fun attach(level: ServerLevel) {
@@ -206,6 +216,29 @@ internal class GraspData(private val marks: MutableMap<UUID, GraspMark> = linked
             attached[level]?.changed(pos, old, state)
         }
         fun bound(level: ServerLevel, pos: BlockPos) = attached[level]?.marked(pos) == true
-        fun clear() = attached.clear()
+
+        // Final publication runs vanilla onPlace and neighbour notifications
+        // before the lift returns its mark. Protect only the accepted destination
+        // during this interval, so snapshots and rollback keep their normal behavior.
+        fun publishLift(level: ServerLevel, dest: Map<BlockPos, BlockState>, publish: () -> Unit) {
+            if (dest.isEmpty()) {
+                publish()
+                return
+            }
+            val previous = publishing.put(level, dest)
+            try {
+                publish()
+            } finally {
+                if (previous == null) publishing.remove(level) else publishing[level] = previous
+            }
+        }
+
+        fun suspendedLava(level: ServerLevel, pos: BlockPos) =
+            attached[level]?.markedLava(pos) == true || publishing[level]?.get(pos)?.block === Blocks.LAVA
+
+        fun clear() {
+            attached.clear()
+            publishing.clear()
+        }
     }
 }

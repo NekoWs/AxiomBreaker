@@ -16,23 +16,25 @@ import kotlin.math.sqrt
 internal object GraspStrike {
     data class Target(val end: Vec3, val block: BlockPos?)
 
-    fun aim(grip: GraspGrip): Target? {
-        val player = grip.player
-        val level = grip.level
-        val mark = grip.mark
+    fun aim(grip: GraspGrip): Target? = aim(grip.player, grip.mark.cells.keys, grip.sight::valid)
+
+    // Both the ready guide and the actual throw trace from the eye, skipping
+    // all marked matter, even the part left behind by a partial conversion.
+    fun aim(player: Player, marked: Set<BlockPos>, valid: (BlockPos) -> Boolean): Target? {
+        val level = player.level()
         val eye = player.eyePosition
-        val hit = Grasp.ray(player, Grasp.REACH, mark.cells.keys)
+        val hit = Grasp.ray(player, Grasp.REACH, marked)
         var end = hit.location
         var block = hit.blockPos.takeIf { hit.type == HitResult.Type.BLOCK }
         // The crosshair, not the line from the lifted core, chooses the target.
         for (part in level.getEntities(player, AABB(eye, end).inflate(1.0)) { it.isPickable }) {
             val target = Targeting.owner(part) ?: continue
-            if (!Targeting.eligible(player, target) || !grip.sight.valid(part.blockPosition())) continue
+            if (!Targeting.eligible(player, target) || !valid(part.blockPosition())) continue
             val box = part.boundingBox.inflate(.15)
             end = if (box.contains(eye)) eye else box.clip(eye, end).orElse(null) ?: continue
             block = part.blockPosition()
         }
-        if (block != null && !grip.sight.valid(block)) return null
+        if (block != null && !valid(block)) return null
         return Target(end, block)
     }
 

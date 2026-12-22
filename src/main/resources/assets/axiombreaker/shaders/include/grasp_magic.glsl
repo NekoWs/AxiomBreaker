@@ -5,23 +5,6 @@ float graspDepth(vec2 uv) {
     return z < 1.e-7 ? 1.e6 : depthAB.x / max(1.e-8, z + depthAB.y);
 }
 
-// The non-OIT renderer writes the depth of translucent vanilla clouds.
-// Keep their colour for scattering but don't slice the plasma on the
-// cloud's near plane. Only inspect the known four-block sky layer.
-float graspAirAt(vec2 uv, float rayY) {
-    float depth = graspDepth(uv);
-    float h = rayY * depth - material.x;
-    if (material.x > -512. && h > -.20 && h < 4.20) {
-        vec3 c = texture(SceneColor,uv).rgb;
-        if (max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b)) < .25 && c.b > .36) return 1.e6;
-    }
-    return depth;
-}
-
-float graspAirDepth(vec2 uv) {
-    return graspAirAt(uv, worldRay.y);
-}
-
 // Screen triangles sit at the near plane. Test the displaced sample against
 // the actual optical surface, not gl_FragCoord.z as for ordinary billboards.
 vec3 graspRefract(vec2 uv, vec2 offset, float surface) {
@@ -42,7 +25,7 @@ vec3 graspRefract(vec2 uv, vec2 offset, float surface) {
 float graspSight(float radius) {
     vec2 center = .5 + .5 * viewPoint.xy;
     if (pane.w < .05 || any(greaterThan(abs(viewPoint.xy), vec2(1.)))) return .0;
-    float z = graspAirAt(center, emitter.y / pane.w);
+    float z = graspDepth(center);
     float edge = max(abs(viewPoint.x), abs(viewPoint.y));
     return (1. - smoothstep(.92, 1., edge)) * smoothstep(-radius, -.12 * radius, z - pane.w);
 }
@@ -228,7 +211,7 @@ vec4 graspOrbit(vec2 uv, float t, float radius) {
     float scale = radius * (1. - .88 * sink);
     vec3 org = -basis * emitter / scale;
     vec3 ray = basis * worldRay / scale;
-    vec2 hit = graspBounds(org, ray, vec3(1.26,1.26,.34), graspAirDepth(uv));
+    vec2 hit = graspBounds(org, ray, vec3(1.26,1.26,.34), graspDepth(uv));
     if (hit.x >= hit.y) discard;
     float steps = clamp((hit.y-hit.x) * length(ray)*21., 18., 32.);
     float dt = (hit.y-hit.x)/steps;
@@ -237,7 +220,7 @@ vec4 graspOrbit(vec2 uv, float t, float radius) {
     vec3 p = org + ray * (hit.x + dt * jitter);
     float tr = 1.;
     vec3 light = vec3(.0);
-    float spin = t * (.12 + .0019 * t) + sink * 1.9;
+    float spin = t * (.12 + .0019 * t) + sink * 1.9 + material.x;
     vec2 rot = vec2(cos(spin),sin(spin));
     for (int i=0;i<32;++i,p+=ray*dt) {
         if (float(i)+jitter>=steps || tr<.04) break;
@@ -293,7 +276,7 @@ vec4 graspFlyby(vec2 uv, vec2 size, float t, float radius) {
     float peak = exp(-pow(r/scale,2.)*.38);
     float gain = ((broad*1.18+glint*.73+peak*1.56)*sight +
                   (1.-inside)*fan*(.82+.69*snap)) * born * (.95+snap*.34)*towards;
-    float depth = graspAirDepth(uv);
+    float depth = graspDepth(uv);
     float block = 1.-smoothstep(.0,6.,pane.w-radius-depth);
     float spill = exp(-length(worldRay*depth-emitter)/max(.01,radius*5.3))*born;
     if (gain+spill<.004) discard;

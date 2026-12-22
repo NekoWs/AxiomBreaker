@@ -11,7 +11,7 @@ vec4 graspFront(vec2 uv, vec2 size, float t, float radius) {
     float s = sqrt(max(0., 1.-r*r));
     float entry = max(.05, (z - front*s)/length(worldRay));
     float exitZ = (z + front*s)/length(worldRay);
-    float depth = graspAirDepth(uv);
+    float depth = graspDepth(uv);
     if (entry >= depth || exitZ < .05) discard;
     // Use the tangent plane at the limb. A square root evaluated across
     // the silhouette would pinch the noise into a sharp circular seam.
@@ -50,7 +50,7 @@ vec4 graspNova(vec2 uv, float t, float radius) {
     vec3 origin = -local * emitter / size;
     vec3 ray = local * worldRay / size;
     vec3 drift = vec3(.07,.86,-.12)*lift;
-    vec2 hit = graspBounds(origin-drift,ray,vec3(1.96),graspAirDepth(uv));
+    vec2 hit = graspBounds(origin-drift,ray,vec3(1.96),graspDepth(uv));
     if (hit.x>=hit.y) discard;
     float span = (hit.y-hit.x)*length(ray);
     vec2 pixels = vec2(textureSize(SceneDepth,0));
@@ -177,7 +177,7 @@ vec4 graspMist(vec2 uv, float t, float radius) {
     float run = 1.0 - exp(-.052 * t);
     float ring = .68+2.4*run;
     float height = .061+.218*run;
-    float depth = graspAirDepth(uv);
+    float depth = graspDepth(uv);
     vec3 origin = -emitter/radius;
     vec3 ray = worldRay/radius;
     // Clip the ray against the finite annulus. Split out the empty

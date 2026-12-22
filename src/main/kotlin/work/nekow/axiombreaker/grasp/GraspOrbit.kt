@@ -6,6 +6,7 @@ import net.minecraft.client.renderer.rendertype.RenderTypes
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer
 import net.minecraft.core.BlockPos
 import net.minecraft.resources.Identifier
+import net.minecraft.util.Util
 import net.minecraft.util.context.ContextKey
 import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.phys.AABB
@@ -19,8 +20,7 @@ import work.nekow.axiombreaker.ease
 import kotlin.math.*
 import kotlin.random.Random
 
-/** The moving block meshes and PD ribbons sample the same paths. No trail
- * history is stored, so releasing and resuming preserves the whole arc. */
+/** The moving block meshes and PD ribbons sample the same paths. */
 @EventBusSubscriber(modid = "axiombreaker", value = [Dist.CLIENT])
 internal object GraspOrbit {
     private val key = ContextKey<List<Frame>>(Identifier.fromNamespaceAndPath("axiombreaker", "grasp_orbit"))
@@ -31,7 +31,7 @@ internal object GraspOrbit {
         var mesh: List<LiftRenderer.Mesh>? = null
     }
     private class Orbit(val level: ClientLevel, val focus: Vec3, val radius: Double,
-                        val pieces: List<Piece>, val elapsed: () -> Double)
+                        val pieces: List<Piece>, val motion: GraspMotion, val elapsed: () -> Double)
     private class Sample(val center: Vec3, val size: Double, val turn: Float, val light: Double)
     private class Frame(val pose: Sample, val phase: Double, val mesh: List<LiftRenderer.Mesh>)
     private val orbits = linkedMapOf<Long, Orbit>()
@@ -43,7 +43,7 @@ internal object GraspOrbit {
     fun radius(power: Double) = 2.0 + 38.0 * power.pow(1.7)
 
     fun show(id: Long, level: ClientLevel, shards: List<GraspShard>, focus: Vec3,
-             target: Int, elapsed: () -> Double) {
+             target: Int, motion: GraspMotion, elapsed: () -> Double) {
         if (shards.isEmpty()) return
         // The orbital planes and spin must survive pauses, item changes
         // and world reloads. The scene handle changes on every transition.
@@ -65,28 +65,37 @@ internal object GraspOrbit {
                 random.nextDouble(4.0, 13.0).toFloat(), random.nextDouble(.78, 1.23))
         }
         orbits.entries.removeIf { it.value.level !== level }
-        orbits[id] = Orbit(level, focus, radius(Grasp.power(target)), pieces, elapsed)
+        orbits[id] = Orbit(level, focus, radius(Grasp.power(target)), pieces, motion, elapsed)
     }
 
     fun hide(id: Long) { orbits.remove(id) }
     fun clear() { orbits.clear() }
 
-    private fun sample(orbit: Orbit, p: Piece, tick: Double): Sample? {
+    private fun sample(orbit: Orbit, p: Piece, tick: Double, drift: Double): Sample? {
         if (tick < p.begin || tick >= 60.0) return null
         val dt = tick - p.begin
         val join = ease(dt / (7.0 + 4.0 * p.phase))
         val sink = ease((tick - 40 - 6 * p.phase) / (20 - 6 * p.phase))
-        val angle = (dt * (.13 + dt * .0025) + 1.94 * sink) * p.route
+        val coast = orbit.motion.relativeDrift(p.begin, drift)
+        val turn = coast * GraspMotion.RADIANS * p.route
+        val angle = (dt * (.13 + dt * .0025) + 1.94 * sink) * p.route + turn
         val r = orbit.radius * (.62 + .39 * p.phase) * (1 - sink)
         val height = r * (.048 * sin(angle * 2 + p.phase * 8) + (p.route - 1) * .29)
         val path = p.radial.scale(cos(angle) * r).add(p.tangent.scale(sin(angle) * r))
             .add(p.normal.scale(height))
         // Throw the block outward along its original offset before capturing it
         // into the plane. Joining on the same side prevents cuts through the core.
-        val initial = p.offset.scale(1 + .24 * sin(PI * join))
+        // Rotate both ends of the join around the same axis. A fragment
+        // released halfway out of the island keeps its distance from the core.
+        val offset = if (join == 1.0 || turn == .0) p.offset else {
+            val h = p.offset.dot(p.normal)
+            val length = p.offset.dot(p.radial)
+            p.normal.scale(h).add(p.radial.scale(cos(turn) * length)).add(p.tangent.scale(sin(turn) * length))
+        }
+        val initial = offset.scale(1 + .24 * sin(PI * join))
         val center = orbit.focus.add(initial.lerp(path, join))
         val size = (1 + .12 * sin(PI * join) - .22 * join) * (1 - sink * sink)
-        return Sample(center, size, (dt * p.spin * (1 + sink)).toFloat(),
+        return Sample(center, size, ((dt * (1 + sink) + .55 * coast) * p.spin).toFloat(),
             ease(dt / 3) * (1 - sink.pow(5)))
     }
 
@@ -94,13 +103,17 @@ internal object GraspOrbit {
         val orbit = orbits[id] ?: return
         val tick = orbit.elapsed()
         if (tick >= 60) return
+        val now = Util.getMillis()
+        val drift = orbit.motion.drift(now)
+        val active = orbit.motion.weight(now)
+        val speed = orbit.motion.speed(now)
         val stride = (orbit.pieces.size + 95) / 96 * if (sparse) 2 else 1
         for (i in orbit.pieces.indices step stride.coerceAtLeast(1)) {
             val piece = orbit.pieces[i]
-            var head = sample(orbit, piece, tick) ?: continue
+            var head = sample(orbit, piece, tick, drift) ?: continue
             val brightness = head.light
             for (j in 1..taper.lastIndex) {
-                val tail = sample(orbit, piece, tick - .39 * j) ?: break
+                val tail = sample(orbit, piece, tick - .39 * j * active, drift - .39 * j * speed) ?: break
                 visit(head.center, tail.center, brightness * taper[j - 1], brightness * taper[j])
                 head = tail
             }
@@ -113,8 +126,9 @@ internal object GraspOrbit {
         for (orbit in orbits.values) {
             if (orbit.level !== event.level) continue
             val tick = orbit.elapsed()
+            val drift = orbit.motion.drift(Util.getMillis())
             for (piece in orbit.pieces) {
-                val s = sample(orbit, piece, tick) ?: continue
+                val s = sample(orbit, piece, tick, drift) ?: continue
                 if (s.size < .015 || !event.frustum.isVisible(AABB(s.center, s.center).inflate(s.size))) continue
                 val mesh = piece.mesh ?: LiftRenderer.fragment(orbit.level, piece.pos, piece.state).also { piece.mesh = it }
                 if (mesh.isNotEmpty()) frames += Frame(s, piece.phase, mesh)

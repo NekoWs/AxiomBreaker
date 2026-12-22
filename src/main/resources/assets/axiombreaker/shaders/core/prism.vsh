@@ -43,10 +43,10 @@ void main() {
         if (packedNode.r == 16.0 || packedNode.r == 17.0 || packedNode.r == 19.0 ||
             packedNode.r == 20.0 || packedNode.r == 22.0 || packedNode.r == 23.0 ||
             packedNode.r == 25.0 || packedNode.r == 27.0 || (packedNode.r >= 29.0 && packedNode.r <= 32.0) ||
-            (packedNode.r >= 34.0 && packedNode.r <= 37.0)) {
+            (packedNode.r >= 34.0 && packedNode.r <= 37.0) || packedNode.r == 39.0) {
             mat3 toWorld = transpose(mat3(ModelViewMat));
             emitter = toWorld * viewPoint;
-            material.x = (packedNode.g * 64.0 + floor(packedNode.b * .25)) / 16.0 - 512.0;
+            material.x = (packedNode.g * 64.0 + floor(packedNode.b * .25)) * (6.28318530718 / 16384.);
             viewPoint = gl_Position.xyz / max(0.0001, gl_Position.w);
             pane.w = gl_Position.w;
             pane.z = abs(ProjMat[1][1]);

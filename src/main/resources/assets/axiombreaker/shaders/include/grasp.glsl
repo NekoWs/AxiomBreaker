@@ -88,7 +88,7 @@ vec4 graspShell(vec2 uv, vec2 size, float phase, float radius) {
     if (r>1.48 || z < -radius) return background;
     float s = sqrt(max(.0,1.0-r*r));
     float front = max(.02,(z-radius*s)/length(worldRay));
-    float depth = graspAirDepth(uv);
+    float depth = graspDepth(uv);
     if (depth<front) return background;
     float clear = smoothstep(.0,.075*radius,depth-front);
     vec2 n = q/max(.001,length(q));
@@ -161,7 +161,7 @@ vec4 graspWave(vec2 q, vec2 uv, vec2 size, float age, float force) {
 // Relight the visible terrain in world space. A fast pressure front moves
 // over the surface, followed by a broader pool of scattered light.
 vec4 graspLight(vec2 uv, vec2 size, bool blast, bool star) {
-    float depth = graspAirDepth(uv);
+    float depth = graspDepth(uv);
     vec3 world = worldRay * depth;
     vec3 delta = world - emitter;
     vec2 screen = (uv-.5-.5*viewPoint.xy)*size/size.y;
@@ -313,7 +313,54 @@ vec4 graspAfterheat(vec2 uv) {
     return vec4(hot,pane.y*fade*.93);
 }
 
+// Perspective-correct world ribbon, with the luminous core and penumbra
+// measured in pixels. A negative phase is the short release pulse.
+vec4 graspThread(vec2 q, vec2 size) {
+    float px = max(1.e-6,length(vec2(dFdx(q.y), dFdy(q.y))));
+    float d = abs(q.y)/px;
+    float u = q.x*.5+.5;
+    float shot = step(axis.x,-.5);
+    float surge = clamp(-1.-axis.x,0.,1.);
+    float wave = fract(u*clamp(floor(axis.y/24.+.5),2.,12.)-max(0.,axis.x)/16.);
+    float flow = pow(wave,8.)*(1.-smoothstep(.978,1.,wave));
+    float hot = shot*exp(-abs(u-surge)*6.);
+    float w = clamp(size.y/950.,.82,2.1)*(.67+.27*flow+.74*shot+1.8*hot);
+    float line = 1.-smoothstep(w-.52,w+.52,d);
+    float veil = exp(-d/(2.8*w));
+    float fade = (1.-smoothstep(.78,1.,abs(q.y)))*smoothstep(0.,.016,u);
+    fade *= 1.-smoothstep(.982,1.,u);
+    // Prevent a sheet of light when the segment grazes the camera.
+    fade *= smoothstep(.22,1.4,1./gl_FragCoord.w);
+    vec3 c = mix(vec3(.10,.52,1.),vec3(.83,.99,1.),line);
+    c += vec3(.32,.15,.04)*(flow+hot);
+    return vec4(c,pane.y*fade*min(.98,line*(.75+.24*flow)+veil*(.34+.32*shot)));
+}
+
+vec4 graspReticle(vec2 uv, vec2 size) {
+    vec2 p = (uv-.5-.5*viewPoint.xy)*size;
+    float r = length(p);
+    float scale = clamp(size.y/920.,.83,1.85);
+    if (r>64.*scale || pane.w<.1) discard;
+    float sight = graspSight(max(.25,.013*pane.w));
+    if (sight < .01) discard;
+    float shot = step(axis.x,-.5);
+    float u = clamp(-1.-axis.x,0.,1.);
+    float radius = scale*(19.+3.*(1.-axis.y)+1.2*sin(max(0.,axis.x)*.392699)-12.*u);
+    float edge = abs(r-radius);
+    vec2 unit = abs(p)/max(1.,r);
+    float arcs = smoothstep(.50-.38*axis.y,.61-.39*axis.y,min(unit.x,unit.y));
+    float line = arcs*(1.-smoothstep(.34*scale,1.42*scale,edge));
+    float light = exp(-edge/(3.7*scale))*arcs;
+    float flare = shot*exp(-abs(r-scale*(19.+35.*u))/(1.7*scale));
+    float mask = (1.-smoothstep(1.5*scale,3.2*scale,edge))*arcs;
+    vec3 tint = mix(vec3(.35,.74,1.),vec3(.8,1.,1.),axis.y);
+    vec3 c = mix(vec3(.021,.059,.17),tint,clamp(line+.36*light+shot,0.,1.));
+    return vec4(c,pane.y*sight*min(1.,.45*mask+.78*line+.35*light+.84*flare));
+}
+
 vec4 grasp(vec2 uv, vec2 size) {
+    if (pane.x == 39.0) return graspReticle(uv, size);
+    if (pane.x == 38.0) return graspThread(material, size);
     if (pane.x == 37.0) return graspFlare(uv, size, axis.x, axis.y);
     if (pane.x == 36.0) return graspFront(uv, size, axis.x, axis.y);
     if (pane.x == 35.0) return graspOrbit(uv, axis.x, axis.y);

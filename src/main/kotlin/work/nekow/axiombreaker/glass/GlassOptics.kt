@@ -6,7 +6,6 @@ import com.mojang.blaze3d.systems.RenderSystem
 import com.mojang.blaze3d.vertex.DefaultVertexFormat
 import com.mojang.renderpearl.api.pipeline.*
 import com.mojang.renderpearl.api.textures.FilterMode
-import net.minecraft.client.CloudStatus
 import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.BindGroupLayouts
 import net.minecraft.client.renderer.StagedVertexBuffer
@@ -24,6 +23,7 @@ import net.neoforged.neoforge.client.event.*
 import net.neoforged.neoforge.event.GameShuttingDownEvent
 import org.joml.Matrix4f
 import work.nekow.axiombreaker.Manifestation
+import work.nekow.axiombreaker.ease
 import work.nekow.axiombreaker.grasp.GraspAfterheat
 import java.util.Optional
 import java.util.OptionalDouble
@@ -55,9 +55,13 @@ internal object GlassOptics {
         .build()
 
     @JvmStatic @SubscribeEvent
-    fun register(event: RegisterRenderPipelinesEvent) = event.registerOptionalPipeline(pipeline)
+    fun register(event: RegisterRenderPipelinesEvent) {
+        event.registerOptionalPipeline(pipeline)
+        SpellClouds.register(event)
+    }
 
     private var extracting: LevelRenderState? = null
+    private var cloudOverlap = .0
     private var staged: StagedVertexBuffer? = null
     private var copy: TextureTarget? = null
     private var volumeNoise: DynamicTexture? = null
@@ -83,11 +87,25 @@ internal object GlassOptics {
     @JvmStatic @SubscribeEvent(priority = EventPriority.HIGHEST)
     fun begin(event: ExtractLevelRenderStateEvent) {
         extracting = event.renderState
+        cloudOverlap = .0
         event.renderState.setRenderData(key, null)
+    }
+
+    // PD fragments are composited before clouds, even in OIT. Soften the
+    // deck only when it is between the camera and the active spell.
+    fun cloudSpan(bounds: AABB, weight: Double = 1.0) {
+        val state = extracting ?: return
+        if (weight <= cloudOverlap || !state.cameraRenderState.cullFrustum.isVisible(bounds)) return
+        val y = state.cameraRenderState.pos.y
+        val top = state.cloudHeight + 4.0
+        val overlap = minOf(maxOf(bounds.maxY, y) - state.cloudHeight, top - minOf(bounds.minY, y))
+        cloudOverlap = maxOf(cloudOverlap, ease((overlap + 8) / 22) * weight)
     }
 
     @JvmStatic @SubscribeEvent(priority = EventPriority.LOWEST)
     fun end(event: ExtractLevelRenderStateEvent) {
+        val state = event.renderState
+        SpellClouds.prepareFrame(state, cloudOverlap, !state.getRenderData(key).isNullOrEmpty() || GraspAfterheat.active(state))
         extracting = null
     }
 
@@ -96,6 +114,7 @@ internal object GlassOptics {
         // A full-screen impact is composited last, over all ordinary lenses.
         val depth = when (color ushr 16 and 255) {
             12, 17, 22, 30, 34 -> -1.0
+            39 -> -.75
             33, 37 -> -.5
             19, 20, 23, 27, 29 -> Double.MAX_VALUE
             36 -> Double.MAX_VALUE * .875
@@ -168,7 +187,8 @@ internal object GlassOptics {
 
     /** All Grasp surfaces share the single depth/color copy with Glass and
      * Rift. Relight the ground before adding mist, plasma and lens exposure. */
-    fun grasp(mode: Int, center: Vec3, right: Vec3, up: Vec3, time: Double, detail: Double, power: Double) {
+    fun grasp(mode: Int, center: Vec3, right: Vec3, up: Vec3, time: Double, detail: Double, power: Double,
+              spin: Double = .0) {
         val state = extracting ?: return
         if (power < .004 || RenderSystem.getCompiledPipelineNullable(pipeline) == null) return
         val batch = state.getRenderData(key) ?: ArrayList<Facet>(24).also { state.setRenderData(key, it) }
@@ -178,17 +198,12 @@ internal object GlassOptics {
             batch.add(Facet(a, b, c, uv, color, time.toFloat(), detail.toFloat()))
         }
         if (mode == 16 || mode == 17 || mode == 19 || mode == 20 || mode in 22..23 ||
-            mode == 25 || mode == 27 || mode in 29..32 || mode in 34..37) {
-            // A vanilla cloud deck can be in the depth texture. Preserve
-            // its altitude in unused bits of the full-screen triangle.
-            val renderer = Minecraft.getInstance().gameRenderer
-            val deck = state.cloudHeight - state.cameraRenderState.pos.y
-            val h = if (!renderer.useImprovedTransparency() &&
-                renderer.gameRenderState().optionsRenderState.cloudStatus != CloudStatus.OFF &&
-                state.customCloudsRenderer == null && state.cloudColor ushr 24 != 0 &&
-                deck in -511.0..511.0) ((deck + 512.0) * 16).roundToInt() else 0
+            mode == 25 || mode == 27 || mode in 29..32 || mode in 34..37 || mode == 39) {
+            // Two low bits identify the screen triangle's corners. The other
+            // fourteen carry the extra angular phase accrued while suspended.
+            val rotation = ((spin % (2 * Math.PI)) * (16384 / (2 * Math.PI))).roundToInt() and 16383
             batch.add(Facet(p, p, p, PrismMotion.Face(0, 1, 2),
-                color or (h shl 2), time.toFloat(), detail.toFloat()))
+                color or (rotation shl 2), time.toFloat(), detail.toFloat()))
             return
         }
         val a = p.subtract(right).subtract(up)

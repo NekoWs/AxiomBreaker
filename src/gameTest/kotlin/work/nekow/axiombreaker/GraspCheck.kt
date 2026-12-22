@@ -13,6 +13,7 @@ import net.minecraft.network.FriendlyByteBuf
 import net.minecraft.resources.Identifier
 import net.minecraft.resources.ResourceKey
 import net.minecraft.server.level.ChunkTrackingView
+import net.minecraft.util.RandomSource
 import net.minecraft.world.InteractionHand
 import net.minecraft.world.InteractionResult
 import net.minecraft.world.entity.EntityTypes
@@ -25,6 +26,8 @@ import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.state.properties.BlockStateProperties
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf
 import net.minecraft.world.level.block.state.properties.SlabType
+import net.minecraft.world.level.material.Fluids
+import net.minecraft.core.Direction
 import net.minecraft.world.phys.AABB
 import net.minecraft.world.phys.Vec3
 import net.neoforged.bus.api.SubscribeEvent
@@ -50,11 +53,12 @@ object GraspCheck {
     fun register(event: RegisterGameTestsEvent) {
         val name = id("grasp")
         val environment = event.registerEnvironment(name)
-        val data = TestData(environment, Identifier.withDefaultNamespace("empty"), 40, 0, true)
+        val data = TestData(environment, Identifier.withDefaultNamespace("empty"), 110, 0, true)
         event.registerTest(name, object : FunctionGameTestInstance(ResourceKey.create(Registries.TEST_FUNCTION, name), data) {
             override fun run(helper: GameTestHelper) {
                 try {
                     protocol()
+                    orbit()
                     terrain(helper)
                 } catch (e: IllegalStateException) {
                     error("${e.message} @ ${e.stackTrace.firstOrNull()}")
@@ -80,6 +84,30 @@ object GraspCheck {
                 }
             }
         })
+    }
+
+    private fun orbit() {
+        val motion = GraspMotion(0L, true)
+        check(motion.relativeDrift(4, motion.drift(200)) == .0)
+        motion.transition(false, 500)
+        check(motion.weight(500) == 1.0 && motion.weight(675) == .5)
+        val midway = motion.drift(675)
+        check(midway > .0)
+        // Reverse during the camera ease, then pause again before it finishes.
+        motion.transition(true, 675)
+        check(motion.weight(675) == .5 && motion.drift(675) == midway)
+        val focus = motion.weight(805)
+        check(focus == .75)
+        motion.transition(false, 805)
+        check(motion.weight(805) == focus && motion.weight(1155) == .0)
+        val coast = motion.drift(5000)
+        check(coast > motion.drift(4000) && motion.relativeDrift(4, coast) == coast)
+        motion.transition(true, 5000)
+        check(motion.drift(5000) == coast && motion.weight(5000) == .0)
+        check(motion.weight(5260) == 1.0 && motion.speed(5260) == .0)
+        val stopped = motion.drift(5260)
+        check(kotlin.math.abs(motion.drift(6200) - stopped) < 1e-9)
+        check(stopped > coast && motion.relativeDrift(42, stopped) == .0)
     }
 
     private fun protocol() {
@@ -296,6 +324,13 @@ object GraspCheck {
         try {
             GraspStaff.scale(player, 16, 100)
             for (p in points) level.setBlock(p, material(p), 2 or 16)
+            val surface = if (wet) a.below(12) else a
+            val target = checkNotNull(GraspStrike.aim(player, emptySet()) { true })
+            check(target.block == surface)
+            check(GraspStrike.aim(player, emptySet()) { it != surface } == null)
+            val behind = checkNotNull(GraspStrike.aim(player, setOf(surface)) { true })
+            val nextSurface = if (dense) surface.below() else a.below(31)
+            check(behind.block == nextSurface)
             val t0 = System.nanoTime()
             check(staff.use(level,player,hand).consumesAction() && player.isUsingItem) {
                 val sight = RiftSight(player)
@@ -319,6 +354,9 @@ object GraspCheck {
             LivingEntity::class.java.getDeclaredField("useItemRemaining").apply { isAccessible = true }
                 .setInt(player, Grasp.HOLD - Grasp.DRAW)
             player.xRot = -90f
+            check(GraspStrike.aim(player, emptySet()) { true }?.block == a.above(97))
+            val sky = checkNotNull(GraspStrike.aim(held))
+            check(sky.block == null && kotlin.math.abs(sky.end.distanceTo(player.eyePosition) - Grasp.REACH) < .001)
             val t3 = System.nanoTime()
             player.releaseUsingItem()
             val t4 = System.nanoTime()
@@ -447,7 +485,7 @@ object GraspCheck {
             player.setChunkTrackingView(ChunkTrackingView.of(player.chunkPosition(), 16))
             GraspStaff.scale(player, 4)
             for ((p, state) in samples) level.setBlock(p, state, 2 or 16)
-            check(Grasp.ray(player, Grasp.RANGE, water = true).blockPos == a)
+            check(Grasp.ray(player, Grasp.RANGE, fluid = true).blockPos == a)
             check(Grasp.ray(player, Grasp.REACH).blockPos != a)
             val (selection, lever) = checkNotNull(GraspTerrain.select(player, RiftSight(player), data, 4))
             check(staff.use(level, player, hand).consumesAction())
@@ -509,6 +547,150 @@ object GraspCheck {
                 check(!level.getFluidState(above.below(2)).isEmpty) { "Source did not resume" }
                 check(level.getBlockState(above.west(3)) !== current) { "Current did not resume" }
                 check(!level.getFluidState(above.east(2)).isEmpty) { "Waterlogged slab did not resume" }
+            }
+            finish()
+            lava(helper)
+        }
+    }
+
+    /** Lava remains real terrain, including flowing and falling states. It
+     * cannot spread, decay, ignite or solidify until its binding is released. */
+    private fun lava(helper: GameTestHelper) {
+        val level = helper.level
+        val player = FakePlayerFactory.get(level, GameProfile(UUID.randomUUID(), "[GraspLava]"))
+        val hand = InteractionHand.MAIN_HAND
+        val staff = ItemStack(BuiltInRegistries.ITEM.getValue(id("grasp")))
+        val rule = GraspTerrain.enabled.get()
+        val oldRule = level.gameRules.get(rule)
+        val data = GraspData.get(level)
+        val root = BlockPos.containing(helper.absoluteVec(Vec3(.5, .0, .5)))
+        val a = BlockPos((root.x and -16) + 8, level.maxY - 50, (root.z and -16) + 8)
+        val above = a.above(14)
+        val source = Blocks.LAVA.defaultBlockState()
+        val flowing = source.setValue(BlockStateProperties.LEVEL, 4)
+        val falling = source.setValue(BlockStateProperties.LEVEL, 8)
+        val stone = Blocks.STONE.defaultBlockState()
+        val air = Blocks.AIR.defaultBlockState()
+        val samples = linkedMapOf(a to source, a.below() to source, a.below(2) to source,
+            a.east(4) to source, a.west(3) to flowing, a.south(3) to falling,
+            a.north(3) to source, a.south(3).below() to stone)
+        val control = above.west(6)
+        val contact = above.east(5)
+        val contactLava = contact.west()
+        val freeSource = above.north(3)
+        val placed = samples.mapKeys { it.key.above(14) }
+        val region = BlockPos.betweenClosed(a.offset(-7, -5, -5), above.offset(7, 4, 5))
+        val delay = source.fluidState.type.getTickDelay(level).toLong()
+        var remaining = placed.keys.toSet()
+        var toConvert = emptyList<BlockPos>()
+        check(region.all { level.getBlockState(it).isAir })
+        fun finish() {
+            player.stopUsingItem()
+            GraspStaff.cancel(player)
+            data[player.uuid] = null
+            player.setItemInHand(hand, ItemStack.EMPTY)
+            for (p in region) if (!level.getBlockState(p).isAir) level.setBlock(p, air, 2 or 16)
+            level.gameRules.set(rule, oldRule, level.server)
+        }
+        fun stage(action: () -> Unit) {
+            try {
+                action()
+            } catch (e: Throwable) {
+                finish()
+                error("Lava: ${e.message} @ ${e.stackTrace.firstOrNull()}")
+            }
+        }
+        fun hold(ticks: Int) {
+            LivingEntity::class.java.getDeclaredField("useItemRemaining").apply { isAccessible = true }
+                .setInt(player, Grasp.HOLD - ticks)
+        }
+        stage {
+            level.gameRules.set(rule, true, level.server)
+            player.gameMode.changeGameModeForPlayer(GameType.SURVIVAL)
+            player.setItemInHand(hand, staff)
+            player.snapTo(Vec3.atCenterOf(a).add(.0, 24.0, .0), 0f, 90f)
+            player.setChunkTrackingView(ChunkTrackingView.of(player.chunkPosition(), 16))
+            GraspStaff.scale(player, 4)
+            for ((p, state) in samples) level.setBlock(p, state, 2 or 16)
+            check(Grasp.ray(player, Grasp.RANGE, fluid = true).blockPos == a)
+            check(Grasp.ray(player, Grasp.REACH).blockPos != a)
+            val (selection, lever) = checkNotNull(GraspTerrain.select(player, RiftSight(player), data, 4))
+            check(selection.cells == samples)
+            check(staff.use(level, player, hand).consumesAction())
+            // Put water beside the destination only after selecting the source.
+            // It must be unable to solidify lava even during lift publication.
+            for (p in listOf(contact.below(), contact.east(), contact.north(), contact.south()))
+                level.setBlock(p, stone, 2 or 16)
+            level.setBlock(contact, Blocks.WATER.defaultBlockState(), 2 or 16)
+            var lo = -90f
+            var hi = 90f
+            repeat(24) {
+                val mid = (lo + hi) / 2
+                if (Grasp.height(90f, mid, lever, selection.lift, selection.clearance,
+                        Grasp.view(player.eyePosition, selection)) > 14) lo = mid else hi = mid
+            }
+            player.xRot = hi
+            player.releaseUsingItem()
+            val mark = checkNotNull(data[player.uuid])
+            check(mark.anchor == above && mark.cells == placed)
+            check(samples.keys.all { level.getBlockState(it).isAir })
+            check(placed.all { (p, state) -> level.getBlockState(p) === state })
+            check(!GraspTerrain.excavatable(player, above, source))
+            check(!level.getFluidState(contactLava).canBeReplacedWith(level, contactLava, Fluids.WATER, Direction.DOWN))
+
+            // Exercise random ticks independently of scheduled liquid flow.
+            val wood = freeSource.west()
+            level.setBlock(wood, Blocks.OAK_PLANKS.defaultBlockState(), 2 or 16)
+            val random = RandomSource.create(517L)
+            repeat(128) { source.fluidState.randomTick(level, freeSource, random) }
+            check(level.getBlockState(wood.above()).isAir)
+            level.setBlock(wood, air, 2 or 16)
+
+            toConvert = Grasp.order(above, mark.cells, level, player.eyePosition).take(2)
+            check(toConvert.all { Grasp.hasLiftableFluid(mark.cells.getValue(it)) })
+            GraspStaff.scale(player, 4, 25)
+            check(staff.use(level, player, hand).consumesAction())
+            hold(6)
+            player.releaseUsingItem()
+            val paused = checkNotNull(data[player.uuid])
+            check(paused.charge?.spent == 1 && paused.charge?.target == 2)
+            remaining = placed.keys - toConvert.first()
+            check(paused.cells.keys == remaining && level.getBlockState(toConvert.first()).isAir)
+            val ops = net.minecraft.nbt.NbtOps.INSTANCE
+            val saved = GraspMark.codec.encodeStart(ops, paused).getOrThrow()
+            data[player.uuid] = GraspMark.codec.parse(ops, saved).getOrThrow()
+            for ((p, state) in paused.cells) {
+                if (Grasp.hasLiftableFluid(state)) level.scheduleTick(p, state.fluidState.type, 1)
+            }
+            level.setBlockAndUpdate(control, source)
+        }
+        helper.runAfterDelay(delay + 2) {
+            stage {
+                check(!level.getFluidState(control.below()).isEmpty) { "Unmarked lava did not flow" }
+                check(remaining.all { level.getBlockState(it) === placed[it] })
+                check(level.getBlockState(freeSource.below()).isAir && level.getBlockState(above.west(3).below()).isAir)
+                check(level.getBlockState(toConvert.first()).isAir)
+                check(data[player.uuid]?.charge?.spent == 1)
+                check(staff.use(level, player, hand).consumesAction())
+                hold(Grasp.DRAW)
+                player.xRot = -90f
+                player.releaseUsingItem()
+                GraspExcavation.advance(level, level.gameTime + 30L)
+                remaining = placed.keys - toConvert.toSet()
+                val mark = checkNotNull(data[player.uuid])
+                check(mark.charge == null && mark.cells.keys == remaining)
+                check(toConvert.all { level.getBlockState(it).isAir })
+                check(remaining.all { level.getBlockState(it) === placed[it] })
+                repeat(12) { player.cooldowns.tick() }
+                player.isShiftKeyDown = true
+                check(staff.use(level, player, hand).consumesAction() && data[player.uuid] == null)
+                check(level.getBlockState(contactLava).block === Blocks.OBSIDIAN) { "Lava contact did not resume" }
+            }
+        }
+        helper.runAfterDelay(2 * delay + 4) {
+            stage {
+                check(!level.getFluidState(freeSource.below()).isEmpty) { "Source lava did not resume" }
+                check(level.getBlockState(above.west(3)) !== flowing) { "Flowing lava did not resume" }
             }
             finish()
             helper.succeed()

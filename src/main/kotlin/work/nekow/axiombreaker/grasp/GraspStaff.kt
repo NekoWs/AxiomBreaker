@@ -195,9 +195,9 @@ internal class GraspStaff(properties: Properties, private val busy: (ServerPlaye
         if (data.prune(world, player.uuid)) sync(world, player.uuid, true)
         val mark = data[player.uuid]
         if (mark != null && player.isShiftKeyDown) {
-            // Resuming gravity and water flow can edit the world. Only wake blocks the
+            // Resuming gravity and liquid flow can edit the world. Only wake blocks the
             // caster can still reach, see and interact with in this dimension.
-            val suspended = mark.cells.filterValues { it.block is FallingBlock || Grasp.hasWater(it) }
+            val suspended = mark.cells.filterValues { it.block is FallingBlock || Grasp.hasLiftableFluid(it) }
             if (suspended.isNotEmpty() && (!inRange(player, mark, true) || suspended.keys.any { !sight.valid(it) })) {
                 hint(player, "gravity")
                 return InteractionResult.FAIL
