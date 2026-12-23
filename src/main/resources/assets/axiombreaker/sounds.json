@@ -196,6 +196,52 @@
     "subtitle": "subtitles.axiombreaker.rift_echo",
     "sounds": [{ "name": "axiombreaker:rift_echo", "attenuation_distance": 128, "preload": true }]
   },
+  "seal_mark": {
+    "subtitle": "subtitles.axiombreaker.seal_mark",
+    "sounds": [{ "name": "axiombreaker:seal_mark", "attenuation_distance": 48, "preload": true }]
+  },
+  "seal_charge": {
+    "subtitle": "subtitles.axiombreaker.seal_charge",
+    "sounds": [{ "name": "axiombreaker:seal_charge", "attenuation_distance": 48, "preload": true }]
+  },
+  "seal_tier": {
+    "subtitle": "subtitles.axiombreaker.seal_tier",
+    "sounds": [{ "name": "axiombreaker:seal_tier", "attenuation_distance": 64, "preload": true }]
+  },
+  "seal_unfold": {
+    "subtitle": "subtitles.axiombreaker.seal_unfold",
+    "sounds": [{ "name": "axiombreaker:seal_unfold", "attenuation_distance": 160, "preload": true }]
+  },
+  "seal_fall": {
+    "subtitle": "subtitles.axiombreaker.seal_fall",
+    "sounds": [{ "name": "axiombreaker:seal_fall", "attenuation_distance": 160, "preload": true }]
+  },
+  "seal_shatter": {
+    "subtitle": "subtitles.axiombreaker.seal_shatter",
+    "sounds": [{ "name": "axiombreaker:seal_shatter", "attenuation_distance": 160, "preload": true }]
+  },
+  "seal_impact": {
+    "subtitle": "subtitles.axiombreaker.seal_impact",
+    "sounds": [{ "name": "axiombreaker:seal_impact", "attenuation_distance": 256, "preload": true }]
+  },
+  "seal_quake": {
+    "subtitle": "subtitles.axiombreaker.seal_quake",
+    "sounds": [{ "name": "axiombreaker:seal_quake", "attenuation_distance": 256, "preload": true }]
+  },
+  "seal_erupt": {
+    "subtitle": "subtitles.axiombreaker.seal_erupt",
+    "sounds": [{ "name": "axiombreaker:seal_erupt", "attenuation_distance": 384, "preload": true }]
+  },
+  "vault/seal_erupt_left": {
+    "sounds": [{ "name": "axiombreaker:vault/seal_erupt_left", "attenuation_distance": 384, "preload": true }]
+  },
+  "vault/seal_erupt_right": {
+    "sounds": [{ "name": "axiombreaker:vault/seal_erupt_right", "attenuation_distance": 384, "preload": true }]
+  },
+  "seal_collapse": {
+    "subtitle": "subtitles.axiombreaker.seal_collapse",
+    "sounds": [{ "name": "axiombreaker:seal_collapse", "attenuation_distance": 256, "preload": true }]
+  },
   "vault/edict_left": {
     "sounds": [{ "name": "axiombreaker:vault/edict_left", "attenuation_distance": 128, "preload": true }]
   },

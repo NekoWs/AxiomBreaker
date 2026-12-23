@@ -113,13 +113,13 @@ internal object GlassOptics {
                          val color: Int, val angle: Float, val crack: Float) {
         // A full-screen impact is composited last, over all ordinary lenses.
         val depth = when (color ushr 16 and 255) {
-            12, 17, 22, 30, 34 -> -1.0
+            12, 17, 22, 30, 34, 40 -> -1.0
             39 -> -.75
-            33, 37 -> -.5
-            19, 20, 23, 27, 29 -> Double.MAX_VALUE
-            36 -> Double.MAX_VALUE * .875
-            31 -> Double.MAX_VALUE * .75
-            16, 35 -> Double.MAX_VALUE * .5
+            33, 37, 45 -> -.5
+            19, 20, 23, 27, 29, 41 -> Double.MAX_VALUE
+            36, 42, 44 -> Double.MAX_VALUE * .875
+            31, 43 -> Double.MAX_VALUE * .75
+            16, 35, 46 -> Double.MAX_VALUE * .5
             else -> a.lengthSqr() + b.lengthSqr() + c.lengthSqr()
         }
     }
@@ -198,7 +198,7 @@ internal object GlassOptics {
             batch.add(Facet(a, b, c, uv, color, time.toFloat(), detail.toFloat()))
         }
         if (mode == 16 || mode == 17 || mode == 19 || mode == 20 || mode in 22..23 ||
-            mode == 25 || mode == 27 || mode in 29..32 || mode in 34..37 || mode == 39) {
+            mode == 25 || mode == 27 || mode in 29..32 || mode in 34..37 || mode == 39 || mode in 40..46) {
             // Two low bits identify the screen triangle's corners. The other
             // fourteen carry the extra angular phase accrued while suspended.
             val rotation = ((spin % (2 * Math.PI)) * (16384 / (2 * Math.PI))).roundToInt() and 16383

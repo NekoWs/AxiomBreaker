@@ -3,6 +3,7 @@ package work.nekow.axiombreaker.rift
 import net.minecraft.core.BlockPos
 import net.minecraft.core.Direction
 import net.minecraft.server.level.ServerLevel
+import net.minecraft.server.level.ServerPlayer
 import net.minecraft.world.level.block.Block
 import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.state.BlockState
@@ -11,7 +12,13 @@ import net.minecraft.world.level.block.state.properties.BlockStateProperties
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf
 import net.neoforged.neoforge.common.CommonHooks
 import work.nekow.axiombreaker.rift.RiftTerrain.Part
-import work.nekow.axiombreaker.rift.RiftTerrain.Slice
+
+/** Common contract for terrain jobs that revalidate and edit individual blocks. */
+internal interface BreakJob {
+    val caster: ServerPlayer
+    val sight: RiftSight
+    fun valid(level: ServerLevel): Boolean
+}
 
 /** Revalidate the exact block immediately before clearing it. No destination
  * is needed and a veto does not mask the rest of the blade. */
@@ -28,7 +35,7 @@ internal object RiftBreak {
     fun breakable(level: ServerLevel, pos: BlockPos, state: BlockState) =
         !state.isAir && state.getDestroySpeed(level, pos) >= 0f
 
-    private fun valid(level: ServerLevel, job: Slice, part: Part): Boolean {
+    private fun valid(level: ServerLevel, job: BreakJob, part: Part): Boolean {
         val player = job.caster
         val pos = part.pos
         if (!job.sight.valid(pos) || ready(level, pos) !== part.state ||
@@ -44,7 +51,7 @@ internal object RiftBreak {
         return true
     }
 
-    private fun approve(level: ServerLevel, job: Slice, part: Part) = job.valid(level) &&
+    private fun approve(level: ServerLevel, job: BreakJob, part: Part) = job.valid(level) &&
         ready(level, part.pos) === part.state &&
         !CommonHooks.fireBlockBreak(level, job.caster.gameMode.gameModeForPlayer, job.caster, part.pos, part.state).isCanceled
 
@@ -77,7 +84,7 @@ internal object RiftBreak {
         return Part(above, state, if (state.hasBlockEntity()) level.getBlockEntity(above) else null)
     }
 
-    fun remove(level: ServerLevel, job: Slice, part: Part): Boolean {
+    fun remove(level: ServerLevel, job: BreakJob, part: Part, after: BlockState = air): Boolean {
         if (level.captureBlockSnapshots || level.restoringBlockSnapshots || !job.valid(level)) return false
         val state = ready(level, part.pos) ?: return false
         // A neighbouring edit can split a chest, uncover grass, change the
@@ -93,6 +100,6 @@ internal object RiftBreak {
         if (!intact() || !approve(level, job, live) || other != null && !approve(level, job, other) ||
             attached != null && !approve(level, job, attached) || upper != null && !approve(level, job, upper)) return false
         if (!intact() || attached == null && supported(level, live.pos) != null) return false
-        return level.setBlock(part.pos, air, FLAGS)
+        return level.setBlock(part.pos, after, FLAGS)
     }
 }

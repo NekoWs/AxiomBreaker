@@ -43,7 +43,8 @@ void main() {
         if (packedNode.r == 16.0 || packedNode.r == 17.0 || packedNode.r == 19.0 ||
             packedNode.r == 20.0 || packedNode.r == 22.0 || packedNode.r == 23.0 ||
             packedNode.r == 25.0 || packedNode.r == 27.0 || (packedNode.r >= 29.0 && packedNode.r <= 32.0) ||
-            (packedNode.r >= 34.0 && packedNode.r <= 37.0) || packedNode.r == 39.0) {
+            (packedNode.r >= 34.0 && packedNode.r <= 37.0) || packedNode.r == 39.0 ||
+            (packedNode.r >= 40.0 && packedNode.r <= 46.0)) {
             mat3 toWorld = transpose(mat3(ModelViewMat));
             emitter = toWorld * viewPoint;
             material.x = (packedNode.g * 64.0 + floor(packedNode.b * .25)) * (6.28318530718 / 16384.);
@@ -59,7 +60,8 @@ void main() {
                 // Keep a directional glint on the periphery when aiming
                 // away from the core. Never pull the reticle toward it.
                 viewPoint.xy = gl_Position.xy / max(0.1, max(abs(gl_Position.x),abs(gl_Position.y)));
-            } else if (packedNode.r != 16.0 && packedNode.r != 31.0 && packedNode.r != 35.0 && packedNode.r != 36.0) {
+            } else if (packedNode.r != 16.0 && packedNode.r != 31.0 && packedNode.r != 35.0 && packedNode.r != 36.0 &&
+                       !(packedNode.r >= 40.0 && packedNode.r <= 44.0) && packedNode.r != 46.0) {
                 pane.y *= step(0.05, gl_Position.w);
             }
             float node = mod(packedNode.b,4.0);

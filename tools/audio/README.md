@@ -73,6 +73,27 @@ python -B tools/audio/mix_grasp_idle.py
 
 `generate_grasp_v3.py --output <ComfyUI音频输出目录>` 可通过本地 8193 端口重新生成缺失的分轨，保留工作流元数据。`python -B tools/audio/mix_grasp_v3.py` 将其重混为当前游戏使用的 11 个 48 kHz 单声道 Vorbis 音效和两侧独立爆炸反射。提升及蓄能为循环声，其余为动作触发声。音爆后段收束并留有静默区，主爆时序由游戏控制。
 
+## 天律 · 镇界
+
+`generate_seal.py --output "D:\LocalAI\StableAudio3Medium\local\sounds"` 通过本地 Stable Audio 3 Medium（初版种子 `86123101–86123118`，重生成种子 `86123201–86123209`）生成 `stable-audio/seal_<cue>_<n>.flac`。`python -B tools/audio/mix_seal.py` 将选定分轨与既有本地 Stable Audio 3 Medium 分轨混为 10 个直达 Ogg Vorbis、2 个左右峡谷反射声源（`vault/seal_erupt_{left,right}.ogg`）和 11.2 秒真立体声四幕完整试听 `build/seal-audio/Seal.wav`。
+
+| 游戏事件 | 时长 | 真峰值 | 内容 | 游戏音量 |
+| --- | ---: | ---: | --- | ---: |
+| seal_mark | 0.647 s | −5.19 dBTP | 锁点起笔晶体拨击与泛音 | 0.85 |
+| seal_charge | 2.000 s | −18.89 dBTP | 双层等功率无缝循环青铜低鸣（接缝比 0.734） | 0.24–0.76 |
+| seal_tier | 1.150 s | −8.31 dBTP | 法阵叠层钟鸣与满蓄波纹爆发 | 0.90–1.00 |
+| seal_unfold | 0.747 s | −7.42 dBTP | 松手瞬间法阵向上极速展开与天穹星盘铺开 | 0.96 |
+| seal_fall | 0.617 s | −7.18 dBTP | 坠天法阵高速俯冲的纯净空气呼啸 | 0.92 |
+| seal_shatter | 0.547 s | −4.58 dBTP | 逐层击破空中法阵的清脆晶石爆裂（递增音高） | 0.90 |
+| seal_impact | 0.747 s | −6.93 dBTP | 坠天法阵狠狠砸地（0.74 s 干净收干，为后续留出真空） | 0.96 |
+| seal_quake | 0.797 s | −4.81 dBTP | 大地内伤震颤隆起 + 倒吸真空 + 爆前 32 ms 绝对死寂 | 0.96 |
+| seal_erupt | 6.200 s | −3.71 dBTP | 地心大爆发：0 ms 核爆瞬态、`118→26 Hz` 超低频与巨钟 | 1.00 |
+| vault/seal_erupt_left | 6.500 s | −8.00 dBTP | 左侧 42 格峡谷滚雷与气压余波 | 0.80 |
+| vault/seal_erupt_right | 6.500 s | −9.57 dBTP | 右侧 42 格峡谷气压回流与远钟 | 0.80 |
+| seal_collapse | 5.600 s | −7.81 dBTP | 山石崩裂倾泻与远雷 | 0.88 |
+
+Neon 原生听审结论：四幕完整重混后对新事件及 11.2 s 真立体声 `Seal.wav`（峰值 **−1.75 dBTP**）逐一原生实听确认，全部通过——法阵向上展开无斩切感、连环破阵节奏递增利落、砸地与地底隆起后 32 ms 绝对真空死寂精准切入地心核爆，零削波、零声带伪影。
+
 第四版主爆从本机 Stable Audio 3 Medium 新生成的 16 条备选分轨中选用五条。`stable-audio/grasp_blast_v4_*.flac` 保留能量压力波（86122512）、深低频冲击（86122532）、空间余响（86122523）、左右反射（86122525、86122524）。各分轨保持原速，以宽频压力瞬态和低频冲击起音，空间余响取开头和远端的衰减段，避开中间明显的二次滑音。直达声使用 5 毫秒前视限幅保留空间感和振幅起伏。`python -B tools/audio/mix_grasp_v3.py --blast-only` 可单独重混主爆和两个反射声。
 
 解码后，星闪、发射、命中和主爆峰值依次为 −8.21、−8.30、−9.21、−5.77 dBTP。主爆前 200 毫秒及前 1 秒的平均电平分别比发射同期高 4.48 和 3.89 dB。离线检查覆盖 10 种物质量、48 种时序、3 种反射声组合，以及星闪尾音未结束时的 18 种整刻松手间隔。最高真峰值为 −1.74 dBTP。满蓄星闪与残余循环在 80 种相位下叠加的最高峰值为 −8.08 dBTP。

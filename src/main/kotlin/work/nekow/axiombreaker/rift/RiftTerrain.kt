@@ -41,17 +41,17 @@ internal object RiftTerrain {
 
     class Part(val pos: BlockPos, val state: BlockState, val entity: BlockEntity? = null)
 
-    internal class Slice(val caster: ServerPlayer, val hand: InteractionHand, val staff: ItemStack) {
+    internal class Slice(override val caster: ServerPlayer, val hand: InteractionHand, val staff: ItemStack) : BreakJob {
         val id = ++serial
         val previewChunks = mutableMapOf<ServerPlayer, Long2BooleanOpenHashMap>()
-        val sight = RiftSight(caster)
+        override val sight = RiftSight(caster)
         val blocks = ArrayDeque<Part>()
         val busy get() = blocks.isNotEmpty()
         val until = caster.level().gameTime + LIFETIME
         // NeoForge checks the main-hand tool even for an off-hand spell.
         private val slot = caster.inventory.selectedSlot
         private val main = caster.mainHandItem
-        fun valid(level: ServerLevel) = permitted(caster, level) && caster.inventory.selectedSlot == slot &&
+        override fun valid(level: ServerLevel) = permitted(caster, level) && caster.inventory.selectedSlot == slot &&
             caster.mainHandItem === main && caster.getItemInHand(hand) === staff
     }
     private val pending = mutableMapOf<ServerLevel, ArrayDeque<Slice>>()

@@ -38,6 +38,8 @@ import work.nekow.axiombreaker.rift.RiftTerrain
 import work.nekow.axiombreaker.grasp.GraspData
 import work.nekow.axiombreaker.grasp.GraspStaff
 import work.nekow.axiombreaker.grasp.GraspTerrain
+import work.nekow.axiombreaker.seal.SealStaff
+import work.nekow.axiombreaker.seal.SealTerrain
 import java.util.Optional
 
 internal object Voices {
@@ -80,6 +82,18 @@ internal object Voices {
     val graspIdle = cue("grasp_idle", 384f)
     val graspFire = cue("grasp_fire", 384f)
     val graspBlast = cue("grasp_blast", 384f)
+    val sealMark = cue("seal_mark", 128f)
+    val sealCharge = cue("seal_charge", 128f)
+    val sealTier = cue("seal_tier", 128f)
+    val sealUnfold = cue("seal_unfold", 256f)
+    val sealFall = cue("seal_fall", 384f)
+    val sealShatter = cue("seal_shatter", 256f)
+    val sealImpact = cue("seal_impact", 384f)
+    val sealQuake = cue("seal_quake", 384f)
+    val sealErupt = cue("seal_erupt", 384f)
+    val sealEruptLeft = cue("vault/seal_erupt_left", 384f)
+    val sealEruptRight = cue("vault/seal_erupt_right", 384f)
+    val sealCollapse = cue("seal_collapse", 384f)
 }
 
 @Mod("axiombreaker")
@@ -123,10 +137,24 @@ class AxiomBreaker(bus: IEventBus) {
         }
     })
 
+    private val seal = items.registerItem("seal", { properties ->
+        SealStaff(properties.stacksTo(1).rarity(Rarity.EPIC)
+            .component(DataComponents.LORE, ItemLore(listOf(
+                Component.translatable("item.axiombreaker.seal.aim", Component.keybind("key.use")).withStyle(ChatFormatting.GOLD),
+                Component.translatable("item.axiombreaker.seal.release").withStyle(ChatFormatting.YELLOW),
+                Component.translatable("item.axiombreaker.seal.cancel").withStyle(ChatFormatting.GRAY),
+            )))
+            .component(DataComponents.USE_EFFECTS, UseEffects(true, true, 1f))
+            .component(DataComponents.USE_COOLDOWN, UseCooldown(2.4f, group))) { player ->
+            active[player]?.any { it.blocksCast } == true
+        }
+    })
+
     init {
         Stasis.register(bus)
         RiftTerrain.register(bus)
         GraspTerrain.register(bus)
+        SealTerrain.register(bus)
         Voices.registry.register(bus)
         items.register(bus)
         bus.addListener(Manifestation::register)
@@ -153,6 +181,7 @@ class AxiomBreaker(bus: IEventBus) {
             addListener(ServerStoppedEvent::class.java) {
                 RiftStaff.clear()
                 GraspStaff.clear()
+                SealStaff.clear()
                 active.values.forEach { it.forEach(Verdict::cancel) }
                 active.clear()
             }
@@ -169,6 +198,7 @@ class AxiomBreaker(bus: IEventBus) {
         event.accept(starfire.get())
         event.accept(rift.get())
         event.accept(grasp.get())
+        event.accept(seal.get())
     }
 
     private fun interact(event: PlayerInteractEvent.EntityInteract) {
@@ -177,7 +207,8 @@ class AxiomBreaker(bus: IEventBus) {
             return
         }
         if ((event.itemStack.item is Witness || event.itemStack.item is RiftStaff ||
-                event.itemStack.item is GraspStaff) && Targeting.owner(event.target) != null) {
+                event.itemStack.item is GraspStaff || event.itemStack.item is SealStaff) &&
+            Targeting.owner(event.target) != null) {
             event.cancellationResult = event.itemStack.use(event.level, event.entity, event.hand)
             event.isCanceled = true
         }
@@ -187,7 +218,9 @@ class AxiomBreaker(bus: IEventBus) {
         if (player is ServerPlayer) {
             RiftStaff.cancel(player)
             GraspStaff.cancel(player)
+            SealStaff.cancel(player)
             RiftTerrain.cancel(player)
+            SealTerrain.cancel(player)
             active.remove(player)?.forEach(Verdict::cancel)
         }
     }
@@ -196,6 +229,7 @@ class AxiomBreaker(bus: IEventBus) {
         val player = event.entity as? ServerPlayer ?: return
         RiftStaff.tick(player)
         GraspStaff.tick(player)
+        SealStaff.tick(player)
         val casts = active[player] ?: return
         casts.removeIf { cast ->
             val done = !player.isAlive || player.isSpectator || !cast.advance()

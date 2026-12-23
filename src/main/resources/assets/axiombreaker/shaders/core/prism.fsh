@@ -70,10 +70,15 @@ vec3 impact(vec2 uv, vec2 size) {
 }
 
 #include <axiombreaker:grasp.glsl>
+#include <axiombreaker:seal.glsl>
 
 void main() {
     vec2 size = vec2(textureSize(SceneColor, 0));
     vec2 uv = gl_FragCoord.xy / size;
+    if (pane.x >= 40.0) {
+        fragColor = sealShader(uv, size);
+        return;
+    }
     if (pane.x >= 13.0) {
         fragColor = grasp(uv, size);
         return;
